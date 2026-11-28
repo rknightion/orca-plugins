@@ -286,3 +286,14 @@ test('missing config clears checks and stops timers until an owned file reappear
   await f.tick(60_000);
   assert.equal((await f.settled()).status.text, 'drift ok');
 });
+
+test('advancing the scheduler clock does not time out real commands', { timeout: 3000 }, async t => {
+  const f = await fixture(t);
+  t.mock.timers.tick(30_000);
+  // Cross the default five-minute command deadline before yielding to real child I/O.
+  t.mock.timers.tick(300_000);
+  const completed = await f.settled();
+  assert.deepEqual(completed.checks.map(row => [row.result, row.exitCode, row.outputTail]), [
+    ['ok', 0, 'current'], ['drift', 1, 'out of date'], ['error', 2, 'unavailable'],
+  ]);
+});

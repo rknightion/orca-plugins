@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
+// Command deadlines follow real elapsed time, not the worker's poll clock.
+import { clearTimeout, setTimeout } from 'node:timers';
 
 export type RunResult = {
   exitCode: number | null;
