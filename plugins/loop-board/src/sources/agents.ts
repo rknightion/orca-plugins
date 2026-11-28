@@ -51,6 +51,10 @@ function excerpt(value: string): string {
   return [...value.slice(0, 400)].slice(0, 200).join('');
 }
 
+export function isTerminalAddress(value: unknown): value is string {
+  return typeof value === 'string' && /^term_[A-Za-z0-9_-]+$/.test(value);
+}
+
 function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'environment' | 'workspace' | 'workspacePath' | 'repo' | 'branch'>,
   worktreeId: string, onUnknown: (name: string) => void): AgentRow {
   const agent = object(value, path);
@@ -83,6 +87,7 @@ function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'env
   });
   return {
     ...workspace, workspaceId: worktreeId, key, state: agentState, subagents,
+    ...(isTerminalAddress(agent.address) ? { address: agent.address } : {}),
     ...(loopRoot ? { loopRoot } : {}),
     agentType: optionalString(agent.agentType, `${path}.agentType`),
     mainState: mainState == null ? null : state(mainState, `${path}.mainAgent.state`),

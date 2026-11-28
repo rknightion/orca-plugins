@@ -64,7 +64,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = path.dirname(process.argv[1]);
 const args = process.argv.slice(2);
-const source = args[0] === 'worktree' ? args[3] : args[0] === '--format' ? 'loops'
+const source = args[0] === 'worktree' ? args[3] : args[0] === '--format' ? args[2]
   : args[0] === 'api' ? 'pulls' : args[0] === 'plugin' ? args[1]
   : args[0] === 'run-status' ? args.at(-1) === ${JSON.stringify(firstCheckout)} ? 'status-one'
     : args.at(-1) === ${JSON.stringify(secondCheckout)} ? 'status-two' : 'unexpected-status' : '';
@@ -91,6 +91,7 @@ else {
   }
   set('beta', agents('done', 'Other workspace'));
   set('loops', loops(1));
+  set('ps', []);
   set('pulls', pulls('Example change'));
   set('list', { result: { plugins: [
     { pluginKey: 'local.loop-board', status: 'running', isDev: true },
@@ -119,7 +120,7 @@ else {
   t.after(async () => {
     try {
       // A test can observe one source before its sibling has started writing its fixture log.
-      await wait(model => [...Object.values(model.agents), ...Object.values(model.runStatus ?? {}), model.loops, model.pulls]
+      await wait(model => [...Object.values(model.agents), ...Object.values(model.runStatus ?? {}), model.loops, model.pulls, model.costs]
         .every(source => !source?.running), 'fixture sources settle before cleanup');
     } finally {
       await worker.deactivate();
@@ -127,7 +128,7 @@ else {
     }
   });
   const ready = () => wait(model => model.agents.alpha?.status === 'ok' && model.agents.beta?.status === 'ok'
-    && model.loops?.status === 'ok' && model.pulls?.status === 'ok', 'all four first polls should succeed');
+    && model.loops?.status === 'ok' && model.pulls?.status === 'ok' && model.costs?.status === 'ok', 'all five first polls should succeed');
   const calls = (source: string): string[][] => {
     const file = join(dir, `starts-${source}`);
     return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
@@ -324,12 +325,12 @@ test('retains failed source rows while the other sources refresh and skips a bus
   assert.equal(refreshing.agents.alpha.running, true);
   await awaitValue(() => f.calls('alpha').length === 2 ? true : undefined, 'held agent process started');
   const updated = await f.wait(m => m.agents.beta.lastOkAt === now + 10_000 && m.loops?.rows[0]?.id === 2
-    && m.pulls?.rows[0]?.title === 'Second change', 'unrelated sources must finish while alpha is held');
+    && m.pulls?.rows[0]?.title === 'Second change' && m.costs?.lastOkAt === now + 10_000, 'unrelated sources must finish while alpha is held');
   assert.equal(updated.agents.beta.rows[0].subagents[0].state, 'unknown');
   assert.equal(updated.status.tone, 'warning');
   assert.equal(updated.agents.beta.error, 'unknown state "future-state"');
   assert.match(updated.status.tooltip, /agents \(beta\): unknown state "future-state"/);
-  assert.equal(await f.worker.command('board.refresh'), 'refreshing 3 sources');
+  assert.equal(await f.worker.command('board.refresh'), 'refreshing 4 sources');
   t.mock.timers.tick(10_000);
   f.release('alpha');
   const failure = await f.wait(m => m.agents.alpha.status === 'failing', 'held agent poll should report parse failure');

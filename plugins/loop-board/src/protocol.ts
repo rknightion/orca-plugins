@@ -1,3 +1,5 @@
+import type { CloseoutCard, RunningCard } from './run-cards.ts';
+
 export type AgentKey = string;
 export type SubagentKey = string;
 export type CheckoutKey = string;
@@ -21,6 +23,7 @@ export type SubagentRow = {
 
 export type AgentRow = {
   key: AgentKey;
+  address?: string; // Orca terminal handle scoped to the environment.
   environment: string;
   workspace: string;
   workspaceId?: string;
@@ -127,6 +130,9 @@ export type BoardModel = {
   pulls: SourceState<PullRow> | null;
   pullsTotal: number | null;
   runStatus?: Record<CheckoutKey, RunStatusSource>;
+  runningCards?: RunningCard[];
+  closeoutCards?: CloseoutCard[];
+  costs?: Omit<SourceState<never>, 'rows'>;
   needsYou?: NeedsYouRow[];
   stalls?: StallRow[];
   configError: string | null;
