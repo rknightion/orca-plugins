@@ -20,6 +20,8 @@ Copy the [example](example.json) to `~/.config/orca-plugins/loop-board.json`, or
 | `wakeGraceMinutes` | Grace period after a root's reported wake deadline. Default 10, range 0 to 1440. |
 | `noMergeWarnHours` | An open run with no merge for longer than this many hours gets an amber warning. At 3 hours it goes red. Default 2.5, range 0.01 to 3. |
 | `silentMinutes` | Minutes of unchanged observations of a working root before an amber warning. Default 45, range 1 to 1440. |
+| `notifyLoopDone` | Notify when an observed open run closes. Boolean, default true. |
+| `notifyNeedsYou` | Notify when a successful run-status poll finds a new item for the Needs you section. Boolean, default true. |
 
 Agents poll every 20 seconds, loop runs every 2 minutes, and pull requests every 3 minutes. **Refresh now** starts each configured source that is not already running. The worker checks for configuration changes each minute and stops polling if the file is missing or invalid.
 
@@ -33,4 +35,8 @@ The board recognises a top-level agent titled exactly `pi loop run-YYYYMMDD-n` o
 
 Missed wake needs only the agents source. The root's last nonblank message line must be `WAITING: <what> until <time>`. Use `YYYY-MM-DDTHH:MM`, optionally with seconds (and fractional seconds) and `Z` or a numeric offset. A missing offset means UTC. The root must have entered its state before the deadline, and the grace period must have passed. Stall checks use fresh successful observations, not just time passing on an old snapshot. A silent root must still be working with the same state start time and message.
 
-Orca's approval covers the trusted worker and access to its own settings. Rows and agent messages are held in memory only. The plugin does not send notifications or change pull requests; pressing a GitHub pull request row opens it in the browser.
+## Desktop notifications
+
+Orca approval is required for the trusted worker, its own settings and desktop notifications. Only successful run-status polls can notify. The first successful poll for each checkout is silent, including when it finds no run. A finish notice gives only the repository name and closeout counts. A needs-you notice points to the board without including item text. Identical needs-you text alerts once per checkout and run, even if it comes back after disappearing.
+
+Rows, agent messages and notification history are held in memory only. If the worker's notification history fills up, it stops tracking new identities rather than risking repeat alerts. The plugin does not change pull requests; pressing a GitHub pull request row opens it in the browser.

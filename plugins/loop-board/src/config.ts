@@ -8,7 +8,9 @@ export const runAttentionDefaults = {
 
 export type RunAttentionConfig = Partial<typeof runAttentionDefaults>;
 
-export type BoardConfig = RunAttentionConfig & {
+export type NotificationConfig = { notifyLoopDone: boolean; notifyNeedsYou: boolean };
+
+export type BoardConfig = RunAttentionConfig & NotificationConfig & {
   orcaCli: string;
   environments: string[];
   agentHistoryCli?: string;
@@ -60,7 +62,7 @@ export function loadConfig<T>(path: string, validate: (raw: unknown) => T | Conf
 
 const keys = new Set([
   'orcaCli', 'environments', 'agentHistoryCli', 'ghCli', 'owners', 'reviewWaitMinutes', 'blockedAfterSeconds',
-  'runStatus', ...Object.keys(runAttentionDefaults),
+  'runStatus', 'notifyLoopDone', 'notifyNeedsYou', ...Object.keys(runAttentionDefaults),
 ]);
 
 function requiredString(value: unknown, path: string): string {
@@ -85,6 +87,12 @@ function boundedNumber(value: unknown, path: string, min: number, max: number, f
   return value;
 }
 
+function notificationOption(value: unknown, path: string): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== 'boolean') throw new Error(`${path}: expected boolean`);
+  return value;
+}
+
 export function validateConfig(raw: unknown): BoardConfig | ConfigError {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { error: '$: expected object' };
   const values = raw as Record<string, unknown>;
@@ -99,6 +107,8 @@ export function validateConfig(raw: unknown): BoardConfig | ConfigError {
       orcaCli, environments, owners,
       reviewWaitMinutes: boundedNumber(values.reviewWaitMinutes, '$.reviewWaitMinutes', 1, 1440, 20),
       blockedAfterSeconds: boundedNumber(values.blockedAfterSeconds, '$.blockedAfterSeconds', 10, 3600, 60),
+      notifyLoopDone: notificationOption(values.notifyLoopDone, '$.notifyLoopDone'),
+      notifyNeedsYou: notificationOption(values.notifyNeedsYou, '$.notifyNeedsYou'),
     };
     if (values.agentHistoryCli !== undefined) config.agentHistoryCli = requiredString(values.agentHistoryCli, '$.agentHistoryCli');
     if (values.ghCli !== undefined) config.ghCli = requiredString(values.ghCli, '$.ghCli');

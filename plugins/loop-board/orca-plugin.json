@@ -11,7 +11,7 @@
   "pluginApi": 1,
   "execution": "trusted-worker",
   "main": "src/worker.ts",
-  "capabilities": [{ "kind": "settings:own" }],
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "notifications:show" }],
   "contributes": {
     "panels": [{ "id": "board", "title": "Loop board", "icon": "activity", "entry": "src/panel.tsx", "ui": "components" }],
     "statusBarItems": [{ "id": "board", "text": "idle", "icon": "activity", "tone": "neutral", "tooltip": "Loop board", "command": "board.show" }],

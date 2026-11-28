@@ -7,6 +7,7 @@ import type { BoardConfig } from './config.ts';
 import { deriveStatus, trackNeedsInput } from './derive.ts';
 import type { AgentRow, BoardModel, CheckoutKey, LoopRow, PullRow, RunStatusRow, RunStatusSource, SourceState } from './protocol.ts';
 import { agentsPoll, checkoutKey, deriveRunAttention, freshAt, runStatusPoll, trackRootSilence, trackRunNeeds } from './run-attention.ts';
+import { createRunNotifications } from './run-notifications.ts';
 import { run } from './runner.ts';
 import type { RunResult } from './runner.ts';
 import { agentStateWarning, parseWorktreePs } from './sources/agents.ts';
@@ -95,6 +96,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   let pulls: Source<PullRow> | null = null;
   let checkouts = new Map<CheckoutKey, CheckoutSource>();
   const needsSince = new Map<CheckoutKey, Map<string, number>>();
+  const observeNotifications = createRunNotifications();
   const active = new Map<string, Active>();
   // Keep this across reloads: a replacement source cannot overlap its old process.
   const inFlight = new Set<string>();
@@ -132,6 +134,14 @@ export default async function activate(orca: OrcaWorkerApi) {
       orca.log('board post failed');
     }
     return model;
+  }
+
+  async function notify(notification: { title: string; body: string }) {
+    try {
+      await orca.host.call('notifications.show', notification);
+    } catch {
+      orca.log('desktop notification failed');
+    }
   }
 
   function source<T>(id: string, argv: Source<T>['argv'], everyMs: number, timeoutMs: number,
@@ -229,8 +239,16 @@ export default async function activate(orca: OrcaWorkerApi) {
           }, previous?.source, {
             retainRows: true,
             settled(value) {
-              if (value.status !== 'ok' || value.lastOkAt === null) return;
-              needsSince.set(key, trackRunNeeds(needsSince.get(key) ?? new Map(), key, value.rows[0], value.lastOkAt));
+              if (value.status !== 'ok' || value.lastOkAt === null || !config) return;
+              const row = value.rows[0];
+              needsSince.set(key, trackRunNeeds(needsSince.get(key) ?? new Map(), key, row, value.lastOkAt));
+              // Needs alerts use the board's checkout/run match. The observation still
+              // records non-displayed items, so a later agent transition cannot replay them.
+              const runId = row.run?.id;
+              const matchesRoot = runId !== undefined && (agents.get(environment)?.value.rows.some(
+                agent => agent.loopRoot?.runId === runId && checkoutKey(agent) === key,
+              ) ?? false);
+              for (const notification of observeNotifications(key, row, matchesRoot, config)) void notify(notification);
             },
             errorDetail(result) {
               if (result.exitCode !== 2 || result.timedOut || result.truncated || result.spawnError !== null) return;
