@@ -49,8 +49,10 @@ process.stdout.write(fs.readFileSync(path.join(root, name + '.json')));
     } while (performance.now() < deadline);
     assert.fail('board worker did not publish the requested state');
   }
+  const idle = (model: BoardModel) => [...Object.values(model.agents), ...Object.values(model.runStatus ?? {}),
+    model.loops, model.costs, model.pulls].every(source => !source?.running);
   try {
-    const opened = await until(model => model.runningCards?.[0]?.pricedCostUsd === 1.25);
+    const opened = await until(model => idle(model) && model.runningCards?.[0]?.pricedCostUsd === 1.25);
     assert.equal(opened.runningCards?.[0]?.agent.key, key);
     assert.equal(Object.hasOwn(opened.costs!, 'rows'), false);
     assert.equal(existsSync(switches), false);
@@ -65,13 +67,13 @@ process.stdout.write(fs.readFileSync(path.join(root, name + '.json')));
 
     set('status', { ...open, run: { ...open.run, closed: true, closeout: { landed: [], parked: [], decisions: ['Choose a route'] } } });
     await mounted.request('board.refresh', {});
-    const closed = await until(model => model.closeoutCards?.length === 1);
+    const closed = await until(model => idle(model) && model.closeoutCards?.length === 1);
     assert.deepEqual(closed.runningCards, []);
     assert.equal(closed.status.tone, 'warning');
     assert.match(closed.status.tooltip, /closeout decisions/);
     set('agents', { result: { worktrees: [] } });
     await mounted.request('board.refresh', {});
-    const kept = await until(model => model.agents.example.rows.length === 0);
+    const kept = await until(model => idle(model) && model.agents.example.rows.length === 0);
     assert.equal(kept.closeoutCards?.length, 1);
     const dismissed = await mounted.request('board.dismiss', { key: closed.closeoutCards![0].key }) as BoardModel;
     assert.deepEqual(dismissed.closeoutCards, []);

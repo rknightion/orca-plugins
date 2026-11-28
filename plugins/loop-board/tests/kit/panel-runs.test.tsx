@@ -46,6 +46,8 @@ test('running card renders the matched run and delegates focus and pull presses'
       assert.ok(panel.find({ text }), String(text));
     }
     assert.equal(panel.find({ text: /Unrelated conversation text/ }), null);
+    assert.equal(panel.find({ type: 'Badge', text: 'waiting' })?.props.tone, 'warning');
+    assert.ok(panel.find({ text: 'State age: 1m' }));
     assert.deepEqual(focused, []);
     assert.deepEqual(opened, []);
     await panel.press({ text: 'Focus root' });

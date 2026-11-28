@@ -1,5 +1,5 @@
 import { Badge, Button, Card, Heading, List, ListItem, Row, Stack, Text } from 'orca';
-import type { AgentKey, AgentRow, PullRow, RunStatusRow } from './protocol.ts';
+import type { AgentKey, AgentRow, PullRow, RunStatusRow, State } from './protocol.ts';
 
 type Run = NonNullable<RunStatusRow['run']>;
 
@@ -38,6 +38,10 @@ function age(at: number | null, now: number): string {
   return minutes > 0 ? `${minutes}m` : `${seconds}s`;
 }
 
+function stateTone(state: State): 'warning' | 'neutral' {
+  return state === 'blocked' || state === 'waiting' || state === 'unknown' ? 'warning' : 'neutral';
+}
+
 export function RunningLoopCard({ agent, run, repo, pulls, pricedCostUsd, now, onFocus, onPull }: RunningLoopCardProps) {
   const waiting = agent.loopRoot?.waiting;
   return <Card>
@@ -45,6 +49,11 @@ export function RunningLoopCard({ agent, run, repo, pulls, pricedCostUsd, now, o
       <Row gap="xs" justify="between" align="center" wrap>
         <Heading level={3}>{`${repo ?? 'Unknown repository'} · ${run.id}`}</Heading>
         {onFocus && <Button size="sm" onPress={() => onFocus(agent.key)}>Focus root</Button>}
+      </Row>
+      <Row gap="sm" wrap>
+        <Text muted>Root</Text>
+        <Badge tone={stateTone(agent.state)}>{agent.state}</Badge>
+        <Text muted>{`State age: ${age(agent.stateStartedAt, now)}`}</Text>
       </Row>
       <Row gap="sm" wrap>
         <Text muted>{`Elapsed: ${age(run.startedAt, now)}`}</Text>
@@ -57,7 +66,7 @@ export function RunningLoopCard({ agent, run, repo, pulls, pricedCostUsd, now, o
           <Row key={lane.key} gap="xs" wrap>
             <Text>{lane.description ?? lane.id}</Text>
             <Text muted>{lane.agentType ?? 'Unknown agent type'}</Text>
-            <Badge tone={lane.state === 'blocked' || lane.state === 'waiting' || lane.state === 'unknown' ? 'warning' : 'neutral'}>
+            <Badge tone={stateTone(lane.state)}>
               {lane.state}
             </Badge>
             <Text muted>{`Age: ${age(lane.startedAt, now)}`}</Text>
