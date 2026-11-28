@@ -59,7 +59,7 @@ export function deriveStatus(
       }
     }
     if (source.status === 'failing') sourceWarnings.push(`agents (${environment}) source failing`);
-    else if (unknown) sourceWarnings.push(`agents (${environment}): unknown state`);
+    else if (unknown) sourceWarnings.push(`agents (${environment}): ${source.error ?? 'unknown state'}`);
   }
 
   let failing = 0;

@@ -1,0 +1,9 @@
+{
+  "orcaCli": "orca",
+  "environments": ["example"],
+  "agentHistoryCli": "agent-history",
+  "ghCli": "gh",
+  "owners": ["example-org"],
+  "reviewWaitMinutes": 20,
+  "blockedAfterSeconds": 60
+}
