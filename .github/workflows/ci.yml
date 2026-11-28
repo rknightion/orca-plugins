@@ -78,6 +78,16 @@ jobs:
       - run: node scripts/fetch-orca-resources.mjs
         env:
           ORCA_RESOURCE_CACHE: ${{ runner.temp }}/orca-plugin-cache
+      - name: Require kit tests for every plugin
+        run: |
+          shopt -s globstar nullglob
+          manifests=(plugins/*/orca-plugin.json)
+          if ((${#manifests[@]} == 0)); then echo 'Kit coverage not applicable: no plugin manifests'; fi
+          for manifest in "${manifests[@]}"; do
+            plugin=${manifest%/*}
+            tests=("$plugin"/tests/kit/**/*.test.ts "$plugin"/tests/kit/**/*.test.tsx)
+            if ((${#tests[@]} == 0)); then echo "No kit tests for $plugin" >&2; exit 1; fi
+          done
       - run: just test-kit
 
   typecheck:
@@ -117,6 +127,17 @@ jobs:
       - run: node scripts/fetch-orca-resources.mjs
         env:
           ORCA_RESOURCE_CACHE: ${{ runner.temp }}/orca-plugin-cache
+      - name: Require a type-check project and generated types for every plugin
+        run: |
+          shopt -s nullglob
+          manifests=(plugins/*/orca-plugin.json)
+          if ((${#manifests[@]} == 0)); then echo 'Type checks not applicable: no plugin manifests'; fi
+          for manifest in "${manifests[@]}"; do
+            plugin=${manifest%/*}
+            for required in tsconfig.json .orca/types/tsconfig.json; do
+              if [[ ! -f "$plugin/$required" ]]; then echo "Missing $plugin/$required" >&2; exit 1; fi
+            done
+          done
       - name: Type-check plugins and show which projects ran
         env:
           SHELLOPTS: xtrace
