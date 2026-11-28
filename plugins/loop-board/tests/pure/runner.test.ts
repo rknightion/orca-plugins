@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { run } from '../../src/runner.ts';
 
@@ -28,6 +31,36 @@ test('escalates to SIGKILL when a child ignores SIGTERM', { timeout: 9_000 }, as
   assert.equal(result.timedOut, true);
   assert.equal(result.signal, 'SIGKILL');
   assert.ok(result.durationMs >= 5_000);
+});
+
+test('a timeout reaches a descendant without inherited pipes', { timeout: 12_000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'runner-test-'));
+  const pidFile = join(directory, 'pid');
+  const marker = join(directory, 'terminated');
+  const descendant = `
+    const fs = require('node:fs');
+    process.on('SIGTERM', () => {
+      fs.writeFileSync(process.argv[2], 'terminated');
+      process.exit(0);
+    });
+    fs.writeFileSync(process.argv[1], String(process.pid));
+    setInterval(() => {}, 1000);
+  `;
+  const wrapper = `
+    const { spawn } = require('node:child_process');
+    spawn(process.execPath, ['-e', process.argv[1], process.argv[2], process.argv[3]], { stdio: 'ignore' });
+  `;
+  try {
+    const result = await run([process.execPath, '-e', wrapper, descendant, pidFile, marker], { timeoutMs: 1500 });
+    assert.equal(result.timedOut, true);
+    assert.ok(existsSync(pidFile), 'the descendant did not start');
+    assert.equal(existsSync(marker), true, 'the descendant never received SIGTERM');
+  } finally {
+    if (existsSync(pidFile) && !existsSync(marker)) {
+      try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch {}
+    }
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('caps each stream in bytes without terminating the child', async () => {

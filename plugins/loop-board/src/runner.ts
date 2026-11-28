@@ -22,9 +22,10 @@ export function run(
   };
   const finish = () => ({ ...result, durationMs: performance.now() - started });
 
+  const grouped = process.platform !== 'win32';
   let child;
   try {
-    child = spawn(argv[0], argv.slice(1), { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(argv[0], argv.slice(1), { shell: false, detached: grouped, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
     result.spawnError = error instanceof Error ? error.message : String(error);
     return Promise.resolve(finish());
@@ -47,27 +48,47 @@ export function run(
     const stdout = capture(child.stdout);
     const stderr = capture(child.stderr);
     let escalation: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    const signalGroup = (signal: NodeJS.Signals | 0): boolean => {
+      if (!grouped) return signal !== 0 && child.kill(signal);
+      if (child.pid === undefined) return false;
+      try {
+        return process.kill(-child.pid, signal);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ESRCH') return false;
+        if (signal !== 0) result.spawnError ??= `could not signal command process group: ${code ?? 'unknown error'}`;
+        return true;
+      }
+    };
+    const complete = () => {
+      clearTimeout(timeout);
+      clearTimeout(escalation);
+      result.stdout = stdout();
+      result.stderr = stderr();
+      resolve(finish());
+    };
     const timeout = setTimeout(() => {
       result.timedOut = true;
-      child.kill('SIGTERM');
+      signalGroup('SIGTERM');
       escalation = setTimeout(() => {
-        child.kill('SIGKILL');
-        // Descendants can hold the pipes after the child has exited.
+        escalation = undefined;
+        signalGroup('SIGKILL');
+        // A subprocess that left the process group may still hold these pipes.
         child.stdout.destroy();
         child.stderr.destroy();
+        if (closed) complete();
       }, 5_000);
     }, timeoutMs);
 
     child.on('error', (error) => { result.spawnError = error.message; });
     child.once('close', (exitCode, signal) => {
-      clearTimeout(timeout);
-      clearTimeout(escalation);
+      closed = true;
       // Node can report a negative libuv code on spawn failure, not a process exit code.
       result.exitCode = exitCode !== null && exitCode >= 0 ? exitCode : null;
       result.signal = signal;
-      result.stdout = stdout();
-      result.stderr = stderr();
-      resolve(finish());
+      // The wrapper may exit before its descendants; leave escalation armed if the group still exists.
+      if (escalation === undefined || !signalGroup(0)) complete();
     });
   });
 }
