@@ -8,7 +8,18 @@ import { loadConfig, validateConfig } from '../../src/config.ts';
 const raw = { orcaCli: '/example/bin/orca', environments: ['sample'], owners: [] };
 
 test('validates minimal configuration and applies defaults', () => {
-  assert.deepEqual(validateConfig(raw), { ...raw, reviewWaitMinutes: 20, blockedAfterSeconds: 60 });
+  assert.deepEqual(validateConfig(raw), {
+    ...raw, reviewWaitMinutes: 20, blockedAfterSeconds: 60, notifyLoopDone: true, notifyNeedsYou: true,
+  });
+});
+
+test('notification options accept booleans only', () => {
+  for (const key of ['notifyLoopDone', 'notifyNeedsYou'] as const) {
+    assert.deepEqual(validateConfig({ ...raw, [key]: false }), { ...validateConfig(raw), [key]: false });
+    for (const invalid of [null, 'false', 0, {}, []]) {
+      assert.deepEqual(validateConfig({ ...raw, [key]: invalid }), { error: `$.${key}: expected boolean` });
+    }
+  }
 });
 
 test('rejects invalid types, empty environments and unknown keys by path', () => {

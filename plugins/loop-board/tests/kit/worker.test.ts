@@ -50,10 +50,13 @@ const runStatus = (checkout: string, what: string, overrides = {}) => ({ version
   parked: [], closeout: null, lastMergedAt: null, ...overrides,
 } });
 
-async function fixture(t: TestContext, withRunStatus = false) {
+async function fixture(t: TestContext, withRunStatus = false, options: {
+  holdSecond?: boolean;
+  notifyLoopDone?: boolean;
+  notifyNeedsYou?: boolean;
+} = {}) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now });
   const dir = mkdtempSync(join(tmpdir(), 'loop-board-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cli = join(dir, 'example-cli');
   // Use executable fixtures so kit tests cross the real runner boundary, never a live CLI.
   writeFileSync(cli, `#!/usr/bin/env node
@@ -96,11 +99,12 @@ else {
   set('open', {});
   const configPath = join(dir, 'config.json');
   const config = { orcaCli: cli, environments: ['alpha', 'beta'], agentHistoryCli: cli, ghCli: cli, owners: ['example'],
+    notifyLoopDone: options.notifyLoopDone, notifyNeedsYou: options.notifyNeedsYou,
     ...(withRunStatus ? { runStatus: { alpha: [cli, 'run-status', '--json'] } } : {}) };
   set('config', config);
-  const host = mockHost({ capabilities: ['settings:own'], settings: { configPath } });
+  if (options.holdSecond) writeFileSync(join(dir, 'hold-status-two'), '');
+  const host = mockHost({ capabilities: ['settings:own', 'notifications:show'], settings: { configPath } });
   const worker = await mountWorker(main, { host, commands: ['board.refresh', 'board.show'] });
-  t.after(() => worker.deactivate());
   const state = async () => await worker.request('board.state', {}) as BoardModel;
   const wait = async (predicate: (model: BoardModel) => boolean, reason: string) => {
     try {
@@ -112,6 +116,16 @@ else {
       throw new Error(`${reason}; last model: ${JSON.stringify(await state())}`, { cause: error });
     }
   };
+  t.after(async () => {
+    try {
+      // A test can observe one source before its sibling has started writing its fixture log.
+      await wait(model => [...Object.values(model.agents), ...Object.values(model.runStatus ?? {}), model.loops, model.pulls]
+        .every(source => !source?.running), 'fixture sources settle before cleanup');
+    } finally {
+      await worker.deactivate();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   const ready = () => wait(model => model.agents.alpha?.status === 'ok' && model.agents.beta?.status === 'ok'
     && model.loops?.status === 'ok' && model.pulls?.status === 'ok', 'all four first polls should succeed');
   const calls = (source: string): string[][] => {
@@ -121,7 +135,13 @@ else {
   const hold = (source: string) => writeFileSync(join(dir, `hold-${source}`), '');
   const release = (source: string) => rmSync(join(dir, `hold-${source}`));
   const statusCalls = () => host.callsOf('statusBar.update') as BoardModel['status'][];
-  return { set, config, configPath, worker, state, wait, ready, calls, hold, release, statusCalls };
+  const notifications = () => host.callsOf('notifications.show');
+  const refresh = async () => {
+    await worker.request('board.refresh', {});
+    return wait(model => !Object.values(model.agents).some(s => s.running)
+      && !Object.values(model.runStatus ?? {}).some(s => s.running), 'agent and run-status refresh settles');
+  };
+  return { set, config, configPath, host, worker, state, wait, ready, calls, hold, release, statusCalls, notifications, refresh };
 }
 
 test('discovers run-status on the first agent poll and separates same-named checkouts through refresh and reload', async t => {
@@ -174,6 +194,71 @@ test('discovers run-status on the first agent poll and separates same-named chec
   assert.deepEqual(f.worker.refusals, []);
 });
 
+test('notifies only on successful status polls, with staggered checkout seeding and independent dedupe', async t => {
+  const f = await fixture(t, true, { holdSecond: true });
+  await f.wait(m => m.needsYou?.length === 1, 'first checkout seeds while the second is held');
+  assert.deepEqual(f.notifications(), []);
+  const initial = runStatus(firstCheckout, 'Approve the first change');
+  const updated = runStatus(firstCheckout, 'Review the chart', { unattended: true, parked: [{ title: 'Choose a colour' }] });
+  f.set('status-one', updated);
+  await f.worker.request('board.refresh', {});
+  await f.wait(m => m.needsYou?.length === 3, 'new request, parked item and unattended item reach the board');
+  const needs = { title: 'Loop needs you', body: 'Open Loop board for details.' };
+  assert.deepEqual(f.notifications(), [needs, needs, needs]);
+  f.release('status-two');
+  await f.wait(m => m.needsYou?.length === 4, 'late first success seeds the second checkout');
+  assert.deepEqual(f.notifications(), [needs, needs, needs]);
+
+  f.set('status-one', { version: 7 });
+  f.set('status-two', runStatus(secondCheckout, 'Review the chart'));
+  const failed = await f.refresh();
+  assert.equal(Object.values(failed.runStatus!).find(s => s.path === firstCheckout)?.status, 'failing');
+  assert.deepEqual(f.notifications(), [needs, needs, needs, needs]);
+  f.set('status-one', updated);
+  const recovered = await f.refresh();
+  assert.equal(Object.values(recovered.runStatus!).find(s => s.path === firstCheckout)?.status, 'ok');
+  assert.deepEqual(f.notifications(), [needs, needs, needs, needs]);
+  // Losing and rediscovering a loop root must not discard the notification history.
+  f.set('alpha', agents('done'));
+  const removed = await f.refresh();
+  assert.deepEqual(removed.runStatus, {});
+  f.set('alpha', checkoutAgents());
+  f.set('status-one', initial);
+  await f.refresh();
+  f.set('status-one', updated);
+  await f.refresh();
+  assert.deepEqual(f.notifications(), [needs, needs, needs, needs]);
+
+  f.set('status-one', runStatus(firstCheckout, 'Review the chart', { closed: true, closeout: {
+    landed: ['Example merge'], parked: ['An example item'], decisions: ['An example choice', 'Another choice'],
+  } }));
+  const closed = await f.refresh();
+  assert.equal(Object.values(closed.runStatus!).find(s => s.path === firstCheckout)?.rows[0].run?.closed, true);
+  await f.refresh();
+  assert.deepEqual(f.notifications(), [needs, needs, needs, needs,
+    { title: 'Loop finished: example/demo', body: '1 landed, 1 parked, 2 decisions' }]);
+  assert.deepEqual(f.worker.refusals, []);
+});
+
+test('does not notify for disabled settings or retry a rejected desktop notification', async t => {
+  const f = await fixture(t, true, { notifyLoopDone: false, notifyNeedsYou: false });
+  await f.wait(m => m.needsYou?.length === 2 || m.configError !== null, 'initial statuses settle');
+  assert.equal((await f.state()).configError, null);
+  f.set('status-one', runStatus(firstCheckout, 'Review the map', { closed: true }));
+  f.set('status-two', runStatus(secondCheckout, 'Review the chart'));
+  await f.refresh();
+  assert.deepEqual(f.notifications(), []);
+  f.host.respond('notifications.show', () => { throw new Error('Example notification failure'); });
+  f.set('config', { ...f.config, notifyLoopDone: true, notifyNeedsYou: true });
+  f.set('status-two', runStatus(secondCheckout, 'Check the ledger'));
+  t.mock.timers.tick(60_000);
+  await awaitValue(() => f.worker.logs.includes('desktop notification failed') ? true : undefined,
+    'worker handles host rejection');
+  await f.wait(m => Object.values(m.runStatus ?? {}).every(s => !s.running), 'scheduled status polls settle');
+  await f.refresh();
+  assert.deepEqual(f.notifications(), [{ title: 'Loop needs you', body: 'Open Loop board for details.' }]);
+});
+
 test('raises and clears missed wake through the agent source with no run-status command', async t => {
   const f = await fixture(t);
   await f.ready();
@@ -195,6 +280,7 @@ test('raises and clears missed wake through the agent source with no run-status 
   const resumed = await f.wait(m => m.agents.alpha.rows[0]?.stateStartedAt === deadline, 'agent resumes at the deadline');
   assert.equal(resumed.stalls?.length ?? 0, 0);
   assert.equal(resumed.status.tone, 'neutral');
+  assert.deepEqual(f.notifications(), []);
 });
 
 test('publishes amber then red for a waiting lane and ages the same pull row between polls', async t => {

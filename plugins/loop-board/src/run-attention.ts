@@ -35,20 +35,25 @@ export function trackRootSilence(previous: AgentRow[], rows: AgentRow[], previou
   });
 }
 
+export function* runNeedItems(run: RunStatusRow['run']): Iterable<Omit<Need, 'key'>> {
+  if (!run || run.closed) return;
+  for (const { what, lane, pr } of run.needsYou) yield { kind: 'request', reason: what, lane, pr };
+  for (const { title } of run.parked) yield { kind: 'parked', reason: title, lane: null, pr: null };
+  if (run.unattended && run.needsYou.length) {
+    yield { kind: 'unattended', reason: 'Unattended run has open requests', lane: null, pr: null };
+  }
+}
+
 function runNeeds(key: CheckoutKey, run: RunStatusRow['run']): Need[] {
-  if (!run || run.closed) return [];
-  const runId = run.id;
+  if (!run) return [];
   const counts = new Map<string, number>();
-  function item(kind: Need['kind'], reason: string, lane: string | null = null, pr: number | null = null): Need {
-    const signature = dedupeKey([key, runId, kind, lane, pr, reason]);
+  return Array.from(runNeedItems(run), item => {
+    const { kind, lane, pr, reason } = item;
+    const signature = dedupeKey([key, run.id, kind, lane, pr, reason]);
     const occurrence = counts.get(signature) ?? 0;
     counts.set(signature, occurrence + 1);
-    return { kind, reason, lane, pr, key: `${signature}:${occurrence}` };
-  }
-  const items = run.needsYou.map(({ what, lane, pr }) => item('request', what, lane, pr));
-  items.push(...run.parked.map(({ title }) => item('parked', title)));
-  if (run.unattended && run.needsYou.length) items.push(item('unattended', 'Unattended run has open requests'));
-  return items;
+    return { ...item, key: `${signature}:${occurrence}` };
+  });
 }
 
 export function trackRunNeeds(previous: ReadonlyMap<string, number>, key: CheckoutKey, row: RunStatusRow,
