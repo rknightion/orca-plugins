@@ -39,6 +39,89 @@ jobs:
       - run: npm ci
       - run: just test
 
+  test-kit:
+    name: Orca kit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ORCA_PLUGIN_RESOURCES: .orca/resources
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@a6e7f83c8fd233841120fc14c0412124a445c306 # v1.35.0
+      - name: Select Node 24 from the runner image
+        run: |
+          shopt -s nullglob
+          homes=("${RUNNER_TOOL_CACHE}/node/"24.*/x64/bin)
+          test "${#homes[@]}" -gt 0
+          "${homes[-1]}/node" -e 'if (process.versions.node.split(".")[0] !== "24") process.exit(1)'
+          echo "${homes[-1]}" >> "${GITHUB_PATH}"
+      - run: npm ci
+      - name: Read the pinned release checksum
+        id: orca
+        run: |
+          checksum=$(node scripts/fetch-orca-resources.mjs --sha256)
+          echo "sha256=$checksum" >> "$GITHUB_OUTPUT"
+      - name: Cache the Orca release archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/orca-plugin-cache
+          key: orca-deb-${{ steps.orca.outputs.sha256 }}
+      - run: node scripts/fetch-orca-resources.mjs
+        env:
+          ORCA_RESOURCE_CACHE: ${{ runner.temp }}/orca-plugin-cache
+      - run: just test-kit
+
+  typecheck:
+    name: Orca type check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@a6e7f83c8fd233841120fc14c0412124a445c306 # v1.35.0
+      - name: Select Node 24 from the runner image
+        run: |
+          shopt -s nullglob
+          homes=("${RUNNER_TOOL_CACHE}/node/"24.*/x64/bin)
+          test "${#homes[@]}" -gt 0
+          "${homes[-1]}/node" -e 'if (process.versions.node.split(".")[0] !== "24") process.exit(1)'
+          echo "${homes[-1]}" >> "${GITHUB_PATH}"
+      - run: npm ci
+      - name: Read the pinned release checksum
+        id: orca
+        run: |
+          checksum=$(node scripts/fetch-orca-resources.mjs --sha256)
+          echo "sha256=$checksum" >> "$GITHUB_OUTPUT"
+      - name: Restore the Orca release archive
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/orca-plugin-cache
+          key: orca-deb-${{ steps.orca.outputs.sha256 }}
+      - run: node scripts/fetch-orca-resources.mjs
+        env:
+          ORCA_RESOURCE_CACHE: ${{ runner.temp }}/orca-plugin-cache
+      - name: Type-check plugins and show which projects ran
+        env:
+          SHELLOPTS: xtrace
+        run: just typecheck
+
   leak:
     name: leak
     runs-on: ubuntu-24.04
@@ -80,7 +163,7 @@ jobs:
   ci-success:
     name: ci-success
     if: ${{ always() }}
-    needs: [test, leak, zizmor]
+    needs: [test, test-kit, typecheck, leak, zizmor]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
