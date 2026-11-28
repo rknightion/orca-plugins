@@ -26,6 +26,27 @@ for (const name of Object.keys(scenarios) as (keyof typeof scenarios)[]) {
   });
 }
 
+test('renders needs-you, stall and source failure details independently of the agent list', async () => {
+  const empty = scenarios.empty.requests['board.state'];
+  const base = { checkoutKey: 'tree-a', runId: 'run-20300101-1', environment: 'example', workspace: 'Map', tone: 'warning' } as const;
+  const state: BoardModel = { ...empty,
+    needsYou: [{ ...base, key: 'need-a', kind: 'request', reason: 'Choose the title', lane: 'build', pr: 12, firstSeenAt: empty.now }],
+    stalls: [{ ...base, key: 'stall-a', kind: 'no-merge', agentKey: null, reason: 'No merge for 160m' }],
+    runStatus: { 'tree-a': { ...empty.agents.example, rows: [], environment: 'example', workspace: 'Map', path: '/example/map',
+      status: 'failing', failingSince: empty.now, error: 'example reader is unavailable' } },
+  };
+  const panel = await mount(panelModule, { host: mockHost({ requests: { 'board.state': state } }) });
+  try {
+    for (const text of [/Needs you/, /Choose the title/, /Lane: build/, /PR #12/, /Stalls/, /No merge for 160m/,
+      /example reader is unavailable/, /Last good/]) assert.ok(panel.find({ text }), String(text));
+    assert.deepEqual(panel.errors, []);
+    assert.deepEqual(panel.warnings, []);
+    assert.deepEqual(panel.refusals, []);
+  } finally {
+    panel.unmount();
+  }
+});
+
 test('refreshes through the bridge and opens only GitHub pull requests on press', async () => {
   const empty = scenarios.empty.requests['board.state'];
   const pull: PullRow = {

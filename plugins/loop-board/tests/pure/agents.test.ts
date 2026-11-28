@@ -10,7 +10,7 @@ test('maps panes and subagents with stable keys, keeping a working root with a b
   assert.ok(Array.isArray(rows));
   assert.equal(rows.length, 2);
   assert.deepEqual(rows[0], {
-    key: 'sample|tree-a|pane-a', environment: 'sample', workspace: 'Map editor',
+    key: 'sample|tree-a|pane-a', environment: 'sample', workspace: 'Map editor', workspaceId: 'tree-a',
     repo: 'example/atlas', branch: 'refs/heads/labels', agentType: 'example-agent',
     state: 'working', mainState: 'done', stateStartedAt: 1735732800000,
     conversationName: 'Label the map', message: 'The labels are ready for review.',
@@ -28,7 +28,7 @@ test('maps panes and subagents with stable keys, keeping a working root with a b
 test('normalises missing optional fields to null or an empty subagent list', () => {
   const json: unknown = JSON.parse(readFileSync(new URL('../../fixtures/worktree-ps.missing-fields.json', import.meta.url), 'utf8'));
   assert.deepEqual(parseWorktreePs(json, 'sample'), [{
-    key: 'sample|tree-a|pane-a', environment: 'sample', workspace: 'Map editor',
+    key: 'sample|tree-a|pane-a', environment: 'sample', workspace: 'Map editor', workspaceId: 'tree-a',
     repo: null, branch: null, agentType: null, state: 'waiting', mainState: null,
     stateStartedAt: null, conversationName: null, message: null, subagents: [],
     needsInput: true, needsInputSince: null,
@@ -43,6 +43,31 @@ test('reports the malformed path without accepting a partial snapshot', () => {
   const json = good();
   delete json.result.worktrees[1].agents[0].state;
   assert.deepEqual(parseWorktreePs(json, 'sample'), { error: '$.result.worktrees[1].agents[0].state: expected string' });
+});
+
+test('recognises only explicit top-level loop titles and inspects the full message', () => {
+  const json = good();
+  const tree = json.result.worktrees[0];
+  tree.path = '/example/first';
+  const common = { state: 'working', address: 'example-address', mainAgent: { state: 'done' } };
+  tree.agents = [
+    { ...common, paneKey: 'root', parentPaneKey: null, conversationName: 'pi loop run-20300101-1',
+      lastAssistantMessage: 'x'.repeat(210) + '\nWAITING: review until 2030-01-01T12:00Z' },
+    { ...common, paneKey: 'interactive', conversationName: 'Review the plugin loop' },
+    { ...common, paneKey: 'child', parentPaneKey: 'root', conversationName: 'pi loop run-20300101-1' },
+    { ...common, paneKey: 'claude-root', conversationName: 'claude loop run-20300101-2' },
+  ];
+  const rows = parseWorktreePs(json, 'sample');
+  assert.ok(Array.isArray(rows));
+  assert.equal(rows[0].workspaceId, 'tree-a');
+  assert.equal(rows[0].workspacePath, '/example/first');
+  assert.deepEqual(rows[0].subagents, []);
+  assert.equal(rows[0].message, 'x'.repeat(200));
+  assert.equal(rows[0].loopRoot?.runId, 'run-20300101-1');
+  assert.deepEqual(rows[0].loopRoot?.waiting, { what: 'review', deadline: Date.UTC(2030, 0, 1, 12) });
+  assert.equal(rows[1].loopRoot, undefined);
+  assert.equal(rows[2].loopRoot, undefined);
+  assert.equal(rows[3].loopRoot?.runId, 'run-20300101-2');
 });
 
 test('retains unknown states without treating them or the main agent state as needing input', () => {

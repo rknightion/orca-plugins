@@ -3,6 +3,7 @@
   "environments": ["example"],
   "agentHistoryCli": "agent-history",
   "ghCli": "gh",
+  "runStatus": { "example": ["run-status", "--json"] },
   "owners": ["example-org"],
   "reviewWaitMinutes": 20,
   "blockedAfterSeconds": 60
