@@ -78,17 +78,44 @@ jobs:
       - run: node scripts/fetch-orca-resources.mjs
         env:
           ORCA_RESOURCE_CACHE: ${{ runner.temp }}/orca-plugin-cache
-      - name: Require kit tests for every plugin
+      - name: Run kit tests and require completed coverage
         run: |
-          shopt -s globstar nullglob
+          set -o pipefail
+          shopt -s nullglob
           manifests=(plugins/*/orca-plugin.json)
-          if ((${#manifests[@]} == 0)); then echo 'Kit coverage not applicable: no plugin manifests'; fi
-          for manifest in "${manifests[@]}"; do
-            plugin=${manifest%/*}
-            tests=("$plugin"/tests/kit/**/*.test.ts "$plugin"/tests/kit/**/*.test.tsx)
-            if ((${#tests[@]} == 0)); then echo "No kit tests for $plugin" >&2; exit 1; fi
-          done
-      - run: just test-kit
+          if ((${#manifests[@]} == 0)); then
+            echo 'Kit coverage not applicable: no plugin manifests'
+            just test-kit
+            exit
+          fi
+          # Use the same pattern as just test-kit and the Node test runner's exclusion.
+          node --input-type=module <<'JS'
+          import { globSync } from 'node:fs';
+          import { dirname, sep } from 'node:path';
+          const tests = globSync('plugins/*/tests/kit/**/*.test.ts*', {
+            exclude: path => path.split(sep).includes('node_modules'),
+          });
+          for (const manifest of globSync('plugins/*/orca-plugin.json')) {
+            const prefix = `${dirname(manifest)}${sep}tests${sep}kit${sep}`;
+            if (!tests.some(path => path.startsWith(prefix) && /\.test\.tsx?$/.test(path))) {
+              console.error(`No discoverable kit tests for ${dirname(manifest)}`);
+              process.exitCode = 1;
+            }
+          }
+          JS
+          kit_log=$(mktemp)
+          trap 'rm -f "$kit_log"' EXIT
+          NODE_OPTIONS=--test-reporter=tap just test-kit | tee "$kit_log"
+          if ! awk '
+            /^# pass [0-9]+$/ {pass = $3}
+            /^# skipped [0-9]+$/ {skipped = $3}
+            /^# cancelled [0-9]+$/ {cancelled = $3}
+            /^# todo [0-9]+$/ {todo = $3}
+            END {exit !(pass > 0 && skipped == "0" && cancelled == "0" && todo == "0")}
+          ' "$kit_log"; then
+            echo 'Kit job needs at least one pass and no skipped, cancelled or todo tests' >&2
+            exit 1
+          fi
 
   typecheck:
     name: Orca type check
