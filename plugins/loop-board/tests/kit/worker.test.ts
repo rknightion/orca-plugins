@@ -57,7 +57,6 @@ async function fixture(t: TestContext, withRunStatus = false, options: {
 } = {}) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now });
   const dir = mkdtempSync(join(tmpdir(), 'loop-board-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cli = join(dir, 'example-cli');
   // Use executable fixtures so kit tests cross the real runner boundary, never a live CLI.
   writeFileSync(cli, `#!/usr/bin/env node
@@ -106,7 +105,6 @@ else {
   if (options.holdSecond) writeFileSync(join(dir, 'hold-status-two'), '');
   const host = mockHost({ capabilities: ['settings:own', 'notifications:show'], settings: { configPath } });
   const worker = await mountWorker(main, { host, commands: ['board.refresh', 'board.show'] });
-  t.after(() => worker.deactivate());
   const state = async () => await worker.request('board.state', {}) as BoardModel;
   const wait = async (predicate: (model: BoardModel) => boolean, reason: string) => {
     try {
@@ -118,6 +116,16 @@ else {
       throw new Error(`${reason}; last model: ${JSON.stringify(await state())}`, { cause: error });
     }
   };
+  t.after(async () => {
+    try {
+      // A test can observe one source before its sibling has started writing its fixture log.
+      await wait(model => [...Object.values(model.agents), ...Object.values(model.runStatus ?? {}), model.loops, model.pulls]
+        .every(source => !source?.running), 'fixture sources settle before cleanup');
+    } finally {
+      await worker.deactivate();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   const ready = () => wait(model => model.agents.alpha?.status === 'ok' && model.agents.beta?.status === 'ok'
     && model.loops?.status === 'ok' && model.pulls?.status === 'ok', 'all four first polls should succeed');
   const calls = (source: string): string[][] => {
