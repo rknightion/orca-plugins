@@ -1,0 +1,50 @@
+# Drift light
+
+Drift light runs read-only checks in the Orca desktop worker. Green means every check
+passed; amber means a check found drift or could not determine the result. Open the
+panel from the status item to see each result and its output, or to run a check now.
+
+## Configuration
+
+Use [example.json](example.json) as a starting point. Replace the example commands with
+checks you trust. Save the file at `~/.config/orca-plugins/drift-light.json`, or choose
+another path under **Configuration file** in the plugin settings. The file must be owned
+by the user running Orca and must not be group- or world-writable (`chmod 600` is suitable).
+Keep machine-specific configuration outside this repository.
+
+| Field | Meaning |
+| --- | --- |
+| `orcaCli` | Orca CLI executable (absolute path or a name on the worker's `PATH`), used to open the panel. |
+| `concurrency` | Maximum number of checks running at once, an integer from 1 to 4. Default 2. |
+| `checks` | Array of check definitions, in the order used by **Run all now**. |
+
+Each check takes these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Unique non-empty identifier. |
+| `label` | Non-empty name shown in the panel and tooltip. |
+| `argv` | Non-empty array: the executable followed by its arguments. The worker does not run a shell or expand arguments. |
+| `everyMinutes` | Interval from 5 to 1440 minutes. Default 60. |
+| `timeoutSeconds` | Timeout from 5 to 3600 seconds. Default 300. |
+| `okExitCodes` | Integer exit codes that mean success. Default `[0]`. |
+| `driftExitCodes` | Integer exit codes that mean drift. Default `[1]`. Takes precedence over a success code. |
+| `driftIfOutputContains` | Optional literal, case-sensitive substring. A match in retained stdout means drift, irrespective of the exit code. |
+
+A timeout or failure to start always means error, as does an exit code not otherwise
+classified. The worker retains up to 1 MiB per output stream for a run. The panel shows
+up to the last 20 lines and 4 KiB of that retained output (stdout followed by stderr).
+
+Only configure read-only commands. The trusted worker runs them under your user account,
+with its environment. For remote checks, use non-interactive SSH with a connection timeout,
+and pass one simple remote command with no shell syntax. SSH hands the command to the
+remote login shell. Put anything more complex in a trusted script on that host.
+
+The first scheduled pass starts 30 seconds after startup. Each check then keeps its own
+interval and skips a tick if already running or queued. The worker looks for configuration
+changes once a minute. Changed and new checks run immediately after reload; invalid or
+missing configuration stops scheduled checks and shows `config error`. A reload does not
+terminate children already running. The worker discards obsolete results and does not save
+check state or output to disk. The status tooltip shows the last update time; an old time
+can indicate the worker stopped. Orca limits the tooltip to 256 characters, so long
+summaries are shortened there. Check output is still available in the panel.
