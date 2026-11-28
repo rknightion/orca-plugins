@@ -27,4 +27,19 @@ Public pull requests use `Task: none, <reason>` and never include a private issu
 Pure tests belong in `plugins/<id>/tests/pure/` and run with `just test`. Orca kit tests
 belong in `plugins/<id>/tests/kit/` and run with `just test-kit`, using the Orca kit register
 module. `just typecheck` uses generated Orca declarations and `just validate` validates each
-manifest with the Orca CLI. Hosted kit and type-check coverage is pending the resource spike.
+manifest with the Orca CLI.
+
+CI runs kit tests and type checks with resources from a pinned Orca Linux release. To use the
+same resources locally, run `npm ci` and `node scripts/fetch-orca-resources.mjs` with Node 24,
+`ar` and an xz-capable `tar`. The script verifies the AMD64 package against both published
+checksums, even on a cache hit. It does not install or run Orca. It replaces the generated
+`.orca/resources/` kit and writes each plugin's `.orca/types/`.
+
+The archive cache is kept outside the worktree so the leak scan does not find it. It defaults
+to `orca-plugins` under `$XDG_CACHE_HOME` (or `~/.cache`). Set `ORCA_RESOURCE_CACHE` to use a
+different directory outside the worktree. If a cached package fails verification, delete it
+from that directory and rerun.
+
+Run `ORCA_PLUGIN_RESOURCES=.orca/resources just test-kit` and `just typecheck`. In each plugin's
+`tsconfig.json`, extend the repository base config first and the generated Orca config second
+so Orca's JSX settings take precedence.
