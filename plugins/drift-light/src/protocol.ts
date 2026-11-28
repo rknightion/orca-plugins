@@ -7,6 +7,8 @@ export type CheckState = {
   durationMs: number | null;
   exitCode: number | null;
   outputTail: string;
+  fingerprint?: string;
+  acknowledged?: boolean;
 };
 
 export type DriftModel = {
@@ -20,6 +22,7 @@ declare module 'orca' {
   interface PluginRequests {
     'drift.state': { input: Record<string, never>; output: DriftModel };
     'drift.run': { input: { id?: string }; output: DriftModel };
+    'drift.acknowledge': { input: { id: string; fingerprint: string; acknowledged: boolean }; output: DriftModel };
   }
   interface PluginPanelEvents {
     'drift.changed': DriftModel;

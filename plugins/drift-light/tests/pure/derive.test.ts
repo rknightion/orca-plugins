@@ -4,6 +4,20 @@ import { deriveStatus } from '../../src/derive.ts';
 import type { CheckState } from '../../src/protocol.ts';
 
 const now = new Date(2020, 0, 1, 14, 2).getTime();
+
+test('only acknowledged drift and errors count as OK', () => {
+  const drift = {
+    id: 'files', label: 'Files', result: 'drift', running: true, lastRunAt: now,
+    durationMs: 20, exitCode: 1, outputTail: 'Different', acknowledged: true,
+  } as const;
+  const error = { ...drift, id: 'health', label: 'Health', result: 'error' } as const;
+  assert.equal(deriveStatus([drift, error], null, now).tone, 'success');
+  const unacknowledged = { ...error, acknowledged: false };
+  const neverRun = { ...error, result: 'never-run' } as const;
+  assert.equal(deriveStatus([drift, unacknowledged], null, now).text, 'drift ?1');
+  assert.equal(deriveStatus([drift, neverRun], null, now).tone, 'neutral');
+  assert.equal(deriveStatus([drift, error], 'missing file', now).tone, 'danger');
+});
 for (const [text, tone, results, error] of [
   ['config error', 'danger', ['ok'], 'missing file'],
   ['drift ok', 'success', ['ok', 'ok'], null],

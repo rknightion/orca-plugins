@@ -10,7 +10,8 @@ type Check = DriftModel['checks'][number]
 const model = atom<DriftModel | null>(null)
 const message = atom<string | null>(null)
 const pending = atom(false)
-const run = atom<((id?: string) => Promise<void>) | null>(null)
+type Actions = { run: (id?: string) => Promise<void>; acknowledge: (check: Check) => Promise<void> }
+const actions = atom<Actions | null>(null)
 
 const results = {
   'never-run': { text: 'Never run', tone: 'neutral' },
@@ -41,22 +42,31 @@ export function setup({ signal, subscriptions }: PanelContext) {
     () => { if (!signal.aborted && !read(model)) set(message, 'Could not load drift checks.') },
   )
 
-  set(run, async (id) => {
+  async function request(send: () => Promise<DriftModel>, failure: string) {
     if (signal.aborted || read(pending)) return
     const before = posts
     set(pending, true)
     set(message, null)
     try {
-      accept(await plugin.request('drift.run', id === undefined ? {} : { id }, { signal }), before)
+      accept(await send(), before)
     } catch {
-      if (!signal.aborted) set(message, 'Could not start the requested checks.')
+      if (!signal.aborted) set(message, failure)
     } finally {
       if (!signal.aborted) set(pending, false)
     }
+  }
+
+  set(actions, {
+    run: id => request(() => plugin.request('drift.run', id === undefined ? {} : { id }, { signal }),
+      'Could not start the requested checks.'),
+    acknowledge: async ({ id, fingerprint, acknowledged }) => {
+      if (fingerprint) await request(() => plugin.request('drift.acknowledge',
+        { id, fingerprint, acknowledged: !acknowledged }, { signal }), 'Could not change the acknowledgement.')
+    },
   })
 }
 
-function checkRow(check: Check, now: number, busy: boolean, onRun: (id: string) => unknown) {
+function checkRow(check: Check, now: number, busy: boolean, actions: Actions) {
   const result = results[check.result]
   return (
     <Card key={check.id}>
@@ -64,10 +74,16 @@ function checkRow(check: Check, now: number, busy: boolean, onRun: (id: string) 
         <Row gap="sm" align="center" wrap>
           <Text weight="semibold">{check.label}</Text>
           <Badge tone={result.tone}>{result.text}</Badge>
+          {check.acknowledged && <Badge tone="neutral">Acknowledged</Badge>}
           {check.running && <Badge tone="accent">Running</Badge>}
-          <Button size="sm" variant="outline" disabled={busy || check.running} onPress={() => onRun(check.id)}>
+          <Button size="sm" variant="outline" disabled={busy || check.running} onPress={() => actions.run(check.id)}>
             Run now
           </Button>
+          {check.fingerprint && (check.result === 'drift' || check.result === 'error') && (
+            <Button size="sm" variant="outline" disabled={busy} onPress={() => actions.acknowledge(check)}>
+              {check.acknowledged ? 'Unacknowledge' : 'Acknowledge'}
+            </Button>
+          )}
         </Row>
         <Row gap="sm" wrap>
           <Text size="xs" muted>
@@ -90,14 +106,14 @@ export default function Panel() {
   const state = read(model)
   const error = read(message)
   const busy = read(pending)
-  const start = read(run)
+  const controls = read(actions)
   return (
     <Stack gap="md">
       <Row align="center" gap="sm" wrap>
         <Heading level={1}>Drift light</Heading>
         {state && <Badge tone={state.status.tone}>{state.status.text}</Badge>}
-        {state && state.checks.length > 0 && state.configError === null && start && (
-          <Button disabled={busy || state.checks.every(check => check.running)} onPress={() => start()}>
+        {state && state.checks.length > 0 && state.configError === null && controls && (
+          <Button disabled={busy || state.checks.every(check => check.running)} onPress={() => controls.run()}>
             Run all now
           </Button>
         )}
@@ -108,7 +124,7 @@ export default function Panel() {
         <Callout tone="danger" title="Configuration error"><Text>{state.configError}</Text></Callout>
       ) : state.checks.length === 0 ? (
         <EmptyState title="No checks configured" />
-      ) : start && state.checks.map(check => checkRow(check, state.now, busy, start)))}
+      ) : controls && state.checks.map(check => checkRow(check, state.now, busy, controls)))}
     </Stack>
   )
 }

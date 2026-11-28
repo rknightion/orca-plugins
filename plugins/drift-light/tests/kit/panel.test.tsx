@@ -6,6 +6,41 @@ const runAll = { type: 'Button', text: 'Run all now' }
 const runOne = { type: 'Button', text: 'Run now' }
 const output = { type: 'Collapsible', label: 'Output' }
 
+test('acknowledges the displayed failure and keeps the real result visible', async () => {
+  const { drift: resting, acknowledged } = samples
+  const { fingerprint } = resting.checks[0]
+  const calls: unknown[] = []
+  const panel = await mount(panelModule, { host: mockHost({ requests: {
+    'drift.state': resting,
+    'drift.acknowledge': (input: { acknowledged: boolean }) => {
+      calls.push(input)
+      return input.acknowledged ? acknowledged : resting
+    },
+  } }) })
+  const ack = { type: 'Button', text: 'Acknowledge' }
+  const unack = { type: 'Button', text: 'Unacknowledge' }
+  try {
+    await panel.press(ack)
+    assert.equal(panel.find({ type: 'Badge', text: 'drift ok' })?.props.tone, 'success')
+    assert.equal(panel.find({ type: 'Badge', text: 'Drift' })?.props.tone, 'warning')
+    assert.equal(panel.find({ type: 'Badge', text: 'Acknowledged' })?.props.tone, 'neutral')
+    await panel.press(unack)
+    assert.deepEqual(calls, [
+      { id: 'colour-samples', fingerprint, acknowledged: true },
+      { id: 'colour-samples', fingerprint, acknowledged: false },
+    ])
+    assert.equal(panel.find(unack), null)
+    assert.ok(panel.find(ack))
+    await panel.post('drift.changed', samples['all-ok'])
+    assert.equal(panel.find(ack), null)
+    assert.deepEqual(panel.errors, [])
+    assert.deepEqual(panel.warnings, [])
+    assert.deepEqual(panel.refusals, [])
+  } finally {
+    await panel.unmount()
+  }
+})
+
 for (const name of Object.keys(scenarios) as (keyof typeof scenarios)[]) {
   test(`renders the ${name} sample`, async () => {
     const model = samples[name]
@@ -16,6 +51,8 @@ for (const name of Object.keys(scenarios) as (keyof typeof scenarios)[]) {
       assert.deepEqual(panel.refusals, [])
       assert.equal(panel.find({ type: 'Badge', text: model.status.text })?.props.tone, model.status.tone)
       assert.equal(panel.findAll(runOne).length, model.checks.length)
+      assert.equal(panel.findAll({ type: 'Button', text: 'Acknowledge' }).length, name === 'drift' || name === 'error' ? 1 : 0)
+      assert.equal(panel.findAll({ type: 'Button', text: 'Unacknowledge' }).length, name === 'acknowledged' ? 1 : 0)
       assert.equal(panel.findAll({ type: 'RelativeTime' }).length, model.checks.filter(check => check.lastRunAt !== null).length)
       for (const check of model.checks) {
         assert.ok(panel.find({ type: 'Text', text: check.label }))

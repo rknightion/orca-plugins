@@ -1,4 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { OrcaWorkerApi } from 'orca/worker';
+import { acknowledgementKey, failureFingerprint, restoreAcknowledgements } from './acknowledgements.ts';
+import type { Acknowledgement } from './acknowledgements.ts';
 import { createScheduler } from './checks.ts';
 import { configMtime, defaultConfigPath, loadConfig, validateConfig } from './config.ts';
 import type { Config } from './config.ts';
@@ -6,6 +9,7 @@ import { deriveStatus } from './derive.ts';
 import type { DriftModel } from './protocol.ts';
 import { run } from './runner.ts';
 import type { RunResult } from './runner.ts';
+import { serialStorage } from './storage.ts';
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -64,15 +68,36 @@ export default async function activate(orca: OrcaWorkerApi) {
   let mtimeMs: number | undefined;
   let stopped = false;
   let polling = false;
+  let configTimer: ReturnType<typeof setInterval> | undefined;
+  let acknowledgements = new Map<string, Acknowledgement>();
+  const storage = serialStorage(orca.storage);
   const initialNow = Date.now();
   let model: DriftModel = { checks: [], configError: null, now: initialNow,
     status: { text: 'drift …', tone: 'neutral', tooltip: 'Drift light' } };
   const scheduler = createScheduler(publish, line => { if (!stopped) orca.log(line); });
 
+  function saveAcknowledgements() {
+    return storage.set(acknowledgementKey, [...acknowledgements.values()]).catch(() => {
+      if (!stopped) orca.log('could not save drift acknowledgements');
+    });
+  }
+
   function publish() {
     if (stopped) return;
     const now = Date.now();
-    const checks = scheduler.states();
+    let cleared = false;
+    const checks = scheduler.states().map(check => {
+      const fingerprint = failureFingerprint(check);
+      const ack = acknowledgements.get(check.id);
+      // Restored records are pending until the first completed result confirms or clears them.
+      if (ack && check.result !== 'never-run' && fingerprint !== ack.fingerprint) {
+        acknowledgements.delete(check.id);
+        cleared = true;
+      }
+      if (!fingerprint) return check;
+      return fingerprint === ack?.fingerprint ? { ...check, fingerprint, acknowledged: true } : { ...check, fingerprint };
+    });
+    if (cleared) void saveAcknowledgements();
     const status = deriveStatus(checks, configError, now);
     model = { checks, configError, now, status };
     void orca.host.call('statusBar.update', { id: 'drift', ...status, tooltip: statusBarTooltip(status.tooltip) })
@@ -81,6 +106,10 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   function refuse(error: string) {
+    if (acknowledgements.size) {
+      acknowledgements.clear();
+      void saveAcknowledgements();
+    }
     config = null;
     mtimeMs = undefined;
     scheduler.clear();
@@ -103,11 +132,22 @@ export default async function activate(orca: OrcaWorkerApi) {
       if (stopped) return;
       const next = typeof setting === 'string' ? setting : defaultConfigPath;
       if (config && next === path && configMtime(next) === mtimeMs) return;
+      const pathChanged = path !== undefined && next !== path;
       path = next;
       const loaded = loadConfig(next, validateConfig);
       if (!loaded.ok) {
         refuse(`${loaded.path || '(empty configPath)'}: ${loaded.error}`);
         return;
+      }
+      if (acknowledgements.size) {
+        const before = acknowledgements.size;
+        const previous = new Map(config?.checks.map(check => [check.id, check]));
+        const retained = new Set(loaded.config.checks.filter(check =>
+          !pathChanged && (!config || isDeepStrictEqual(previous.get(check.id), check))).map(check => check.id));
+        for (const id of acknowledgements.keys()) {
+          if (!retained.has(id)) acknowledgements.delete(id);
+        }
+        if (before !== acknowledgements.size) void saveAcknowledgements();
       }
       config = loaded.config;
       mtimeMs = loaded.mtimeMs;
@@ -123,6 +163,21 @@ export default async function activate(orca: OrcaWorkerApi) {
   orca.panels.handle('drift.run', input => {
     const id = input?.id;
     if (id === undefined || typeof id === 'string') scheduler.runNow(id);
+    return model;
+  });
+  orca.panels.handle('drift.acknowledge', async input => {
+    if (stopped || typeof input?.id !== 'string' || typeof input.fingerprint !== 'string' ||
+        typeof input.acknowledged !== 'boolean') return model;
+    const check = model.checks.find(check => check.id === input.id);
+    if (!check || check.fingerprint !== input.fingerprint || Boolean(check.acknowledged) === input.acknowledged) return model;
+    if (input.acknowledged) {
+      acknowledgements.set(check.id, { id: check.id, fingerprint: input.fingerprint, at: Date.now() });
+    } else {
+      acknowledgements.delete(check.id);
+    }
+    const saved = saveAcknowledgements();
+    publish();
+    await saved;
     return model;
   });
   orca.commands.register('drift.runAll', () => `started ${scheduler.runNow()} checks`);
@@ -145,11 +200,16 @@ export default async function activate(orca: OrcaWorkerApi) {
     return answer(openError ? `plugin open failed: ${openError}` : `opened ${key}`);
   });
 
-  const configTimer = setInterval(() => { void reload(); }, 60_000);
   cleanup = () => {
     stopped = true;
     clearInterval(configTimer);
     scheduler.clear();
   };
+  try {
+    acknowledgements = restoreAcknowledgements(await storage.get(acknowledgementKey));
+  } catch {
+    if (!stopped) orca.log('could not read drift acknowledgements');
+  }
   await reload(true);
+  if (!stopped) configTimer = setInterval(() => { void reload(); }, 60_000);
 }

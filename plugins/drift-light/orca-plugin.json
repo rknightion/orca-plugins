@@ -20,5 +20,5 @@
     ],
     "settings": [{ "key": "configPath", "title": "Configuration file", "type": "string", "default": "~/.config/orca-plugins/drift-light.json" }]
   },
-  "capabilities": [{ "kind": "settings:own" }]
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "storage:own" }]
 }
