@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pure tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@a6e7f83c8fd233841120fc14c0412124a445c306 # v1.35.0
+      - name: Select Node 24 from the runner image
+        run: |
+          shopt -s nullglob
+          homes=("${RUNNER_TOOL_CACHE}/node/"24.*/x64/bin)
+          test "${#homes[@]}" -gt 0
+          "${homes[-1]}/node" -e 'if (process.versions.node.split(".")[0] !== "24") process.exit(1)'
+          echo "${homes[-1]}" >> "${GITHUB_PATH}"
+      - run: npm ci
+      - run: just test
+
+  leak:
+    name: leak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Check out full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@a6e7f83c8fd233841120fc14c0412124a445c306 # v1.35.0
+      - run: just hooks
+      - name: Scan tree and history (private terms)
+        if: ${{ !github.event.pull_request.head.repo.fork }}
+        env:
+          LEAK_TERMS: ${{ secrets.LEAK_TERMS }}
+        run: just leak
+      - name: Scan tree and history (fork pull request, public patterns only)
+        if: ${{ github.event.pull_request.head.repo.fork }}
+        env:
+          LEAK_SCAN_PUBLIC_ONLY: '1'
+        run: just leak
+
+  zizmor:
+    name: zizmor
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    uses: rknightion/.github/.github/workflows/zizmor.yml@a6e7f83c8fd233841120fc14c0412124a445c306 # v1.35.0
+
+  ci-success:
+    name: ci-success
+    if: ${{ always() }}
+    needs: [test, leak, zizmor]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every leaf job to have succeeded
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "leaf results: ${NEEDS_RESULTS}"
+          for result in ${NEEDS_RESULTS}; do
+            if [ "${result}" != "success" ]; then
+              echo "a required job finished as ${result}" >&2
+              exit 1
+            fi
+          done
