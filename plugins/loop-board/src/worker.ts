@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { OrcaWorkerApi } from 'orca/worker';
-import { loadConfig, validateConfig } from './config.ts';
+import { defaultRateLimitWarnPercent, loadConfig, validateConfig } from './config.ts';
 import type { BoardConfig } from './config.ts';
 import { deriveStatus, trackNeedsInput } from './derive.ts';
 import { buildFocusArgv, parseFocusResult } from './focus.ts';
@@ -10,14 +10,19 @@ import type { FocusResult } from './focus.ts';
 import type { AgentKey, AgentRow, BoardModel, CheckoutKey, LoopRow, PullRow, RunStatusRow, RunStatusSource, SourceState } from './protocol.ts';
 import { agentsPoll, checkoutKey, deriveRunAttention, freshAt, runStatusPoll, trackRootSilence, trackRunNeeds } from './run-attention.ts';
 import { createRunNotifications } from './run-notifications.ts';
+import { cataloguePoll, runningRunInfo } from './run-repos.ts';
 import { run } from './runner.ts';
 import type { RunResult } from './runner.ts';
 import { createCloseoutCards, runningLoopCards } from './run-cards.ts';
 import { agentStateWarning, parseWorktreePs } from './sources/agents.ts';
 import { buildCostsArgv, parseCosts } from './sources/costs.ts';
 import type { CostRow } from './sources/costs.ts';
+import { buildDefaultBranchesArgv, parseDefaultBranches } from './sources/default-branches.ts';
+import type { DefaultBranchRow } from './sources/default-branches.ts';
 import { parseLoops } from './sources/loops.ts';
 import { buildPullsArgv, classifyPull, parsePulls } from './sources/pulls.ts';
+import { buildRateLimitsArgv, isFreshRateLimit, parseRateLimits } from './sources/rate-limits.ts';
+import type { RateLimitRow } from './sources/rate-limits.ts';
 import { buildRunStatusArgv, parseRunStatus } from './sources/run-status.ts';
 
 declare module 'orca' {
@@ -45,7 +50,14 @@ function boundedTooltip(tooltip: string): string {
 type Payload<T> = { rows: T[]; total?: number; warning?: string };
 type Active = { start: () => boolean; timer: ReturnType<typeof setInterval> };
 type Source<T> = Active & { argv: string[] | { error: string }; value: SourceState<T>; total: number | null };
-type SourceOptions<T> = { retainRows?: boolean; settled?: (value: SourceState<T>) => void; errorDetail?: (result: RunResult) => string | undefined };
+type Parse<T> = (json: unknown, previous: SourceState<T>, now: number) => Payload<T> | { error: string };
+type PollPlan<T> = { argv: string[]; parse: Parse<T> } | { error: string } | null;
+type SourceOptions<T> = {
+  retainRows?: boolean;
+  settled?: (value: SourceState<T>) => void;
+  errorDetail?: (result: RunResult) => string | undefined;
+  plan?: () => PollPlan<T>;
+};
 type CheckoutSource = {
   metadata: Pick<RunStatusSource, 'environment' | 'workspace' | 'path'>;
   source: Source<RunStatusRow>;
@@ -102,6 +114,8 @@ export default async function activate(orca: OrcaWorkerApi) {
   let loops: Source<LoopRow> | null = null;
   let pulls: Source<PullRow> | null = null;
   let costs: Source<CostRow> | null = null;
+  let rateLimits: Source<RateLimitRow> | null = null;
+  let defaultBranches: Source<DefaultBranchRow> | null = null;
   const closeouts = createCloseoutCards();
   let checkouts = new Map<CheckoutKey, CheckoutSource>();
   const needsSince = new Map<CheckoutKey, Map<string, number>>();
@@ -114,12 +128,16 @@ export default async function activate(orca: OrcaWorkerApi) {
     return Object.fromEntries([...checkouts].map(([key, { metadata, source }]) => [key, { ...metadata, ...source.value }]));
   }
 
+  function agentSources(): BoardModel['agents'] {
+    return Object.fromEntries(Array.from(agents, ([name, source]) => [name, source.value]));
+  }
+
   function snapshot(): BoardModel {
     const now = Date.now();
     const reviewWaitMinutes = config?.reviewWaitMinutes;
     const body: Omit<BoardModel, 'status'> = {
       now, configError,
-      agents: Object.fromEntries(Array.from(agents, ([name, source]) => [name, source.value])),
+      agents: agentSources(),
       loops: loops?.value ?? null,
       pulls: pulls && reviewWaitMinutes !== undefined ? {
         ...pulls.value,
@@ -134,6 +152,17 @@ export default async function activate(orca: OrcaWorkerApi) {
     if (costs) {
       const { rows: _rows, ...sourceState } = costs.value;
       body.costs = sourceState;
+    }
+    const activity = runningRunInfo(body, now);
+    if (rateLimits) body.rateLimits = { ...rateLimits.value,
+      rows: rateLimits.value.rows.filter(row => isFreshRateLimit(row.sampledAt, now)),
+      warnPercent: config?.rateLimitWarnPercent ?? defaultRateLimitWarnPercent, loopRunning: activity.running,
+    };
+    if (defaultBranches && (activity.repos.length > 0 || defaultBranches.value.running)) {
+      const slugs = new Set(activity.repos.map(repo => repo.toLowerCase()));
+      body.defaultBranches = { ...defaultBranches.value,
+        rows: defaultBranches.value.rows.filter(row => slugs.has(row.repo.toLowerCase())),
+      };
     }
     const { needsYou, stalls } = deriveRunAttention(body, needsSince, config ?? {}, now);
     if (body.runStatus || needsYou.length) body.needsYou = needsYou;
@@ -164,7 +193,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   function source<T>(id: string, argv: Source<T>['argv'], everyMs: number, timeoutMs: number,
-    parse: (json: unknown, previous: SourceState<T>, now: number) => Payload<T> | { error: string },
+    parse: Parse<T>,
     previous: Source<T> | null = null, options: SourceOptions<T> = {}): Source<T> {
     if (previous && JSON.stringify(argv) === JSON.stringify(previous.argv)) return previous;
     if (previous) clearInterval(previous.timer);
@@ -182,16 +211,24 @@ export default async function activate(orca: OrcaWorkerApi) {
       timer: setInterval(() => current.start(), everyMs),
       start() {
         if (!Array.isArray(argv) || stopped || active.get(id) !== current || inFlight.has(id)) return false;
+        const plan = options.plan ? options.plan() : { argv, parse };
+        if (plan === null) return false;
+        if ('error' in plan) {
+          current.value = { ...current.value, status: 'failing', error: plan.error,
+            failingSince: current.value.failingSince ?? Date.now(), running: false };
+          publish();
+          return true;
+        }
         inFlight.add(id);
         current.value = { ...current.value, running: true };
-        void poll(argv);
+        void poll(plan);
         return true;
       },
     };
     active.set(id, current);
-    async function poll(args: string[]) {
+    async function poll(plan: { argv: string[]; parse: Parse<T> }) {
       try {
-        const result = await run(args, { timeoutMs });
+        const result = await run(plan.argv, { timeoutMs });
         const now = Date.now();
         let error = commandError(result);
         if (error !== null) error = options.errorDetail?.(result) ?? error;
@@ -201,7 +238,7 @@ export default async function activate(orca: OrcaWorkerApi) {
           try { json = JSON.parse(result.stdout); }
           catch { error = 'output not understood: invalid JSON'; }
           if (error === null) {
-            const parsed = parse(json, current.value, now);
+            const parsed = plan.parse(json, current.value, now);
             if ('error' in parsed) error = `output not understood: ${parsed.error}`;
             else payload = parsed;
           }
@@ -268,6 +305,7 @@ export default async function activate(orca: OrcaWorkerApi) {
                 agent => agent.loopRoot?.runId === runId && checkoutKey(agent) === key,
               ) ?? false);
               for (const notification of observeNotifications(key, row, matchesRoot, config)) void notify(notification);
+              if (defaultBranches?.value.status === 'never') defaultBranches.start();
             },
             errorDetail(result) {
               if (result.exitCode !== 2 || result.timedOut || result.truncated || result.spawnError !== null) return;
@@ -311,7 +349,7 @@ export default async function activate(orca: OrcaWorkerApi) {
       remove('loops');
       loops = null;
     } else {
-      loops = source('loops', [next.agentHistoryCli, '--format', 'json', 'loops', '--limit', '50'], 120_000, 30_000,
+      loops = source('loops', [next.agentHistoryCli, '--format', 'json', 'loops', '--limit', '50'], cataloguePoll.everyMs, cataloguePoll.timeoutMs,
         (json, _prior, now) => {
           const rows = parseLoops(json, now);
           return Array.isArray(rows) ? { rows } : rows;
@@ -319,12 +357,18 @@ export default async function activate(orca: OrcaWorkerApi) {
     }
     if (!next?.agentHistoryCli) {
       remove('costs');
+      remove('rate-limits');
       costs = null;
+      rateLimits = null;
     } else {
       costs = source('costs', buildCostsArgv(next.agentHistoryCli), 300_000, 30_000, json => {
         const rows = parseCosts(json);
         return Array.isArray(rows) ? { rows } : rows;
       }, costs);
+      rateLimits = source('rate-limits', buildRateLimitsArgv(next.agentHistoryCli), 300_000, 30_000, (json, _prior, now) => {
+        const rows = parseRateLimits(json, now);
+        return Array.isArray(rows) ? { rows } : rows;
+      }, rateLimits);
     }
     if (!next?.ghCli) {
       remove('pulls');
@@ -332,6 +376,25 @@ export default async function activate(orca: OrcaWorkerApi) {
     } else {
       pulls = source('pulls', buildPullsArgv({ ghCli: next.ghCli, owners: next.owners }), 180_000, 30_000,
         parsePulls, pulls);
+    }
+    const ghCli = next?.ghCli;
+    if (!ghCli || !Object.keys(next?.runStatus ?? {}).length) {
+      remove('default-branches');
+      defaultBranches = null;
+    } else {
+      defaultBranches = source<DefaultBranchRow>('default-branches', [ghCli], 180_000, 30_000,
+        () => ({ error: 'default branches query has no repository batch' }), defaultBranches, {
+          plan() {
+            const { repos } = runningRunInfo({ agents: agentSources(), loops: null, runStatus: runStatusSources() }, Date.now());
+            if (repos.length === 0) return null;
+            const argv = buildDefaultBranchesArgv(ghCli, repos);
+            if (argv === null) return { error: 'default branch repositories must have owner/name slugs' };
+            return { argv, parse(json) {
+              const rows = parseDefaultBranches(json, repos);
+              return Array.isArray(rows) ? { rows } : rows;
+            } };
+          },
+        });
     }
     for (const current of active.values()) if (!before.has(current)) current.start();
     publish();

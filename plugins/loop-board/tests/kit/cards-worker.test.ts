@@ -35,6 +35,7 @@ process.stdout.write(fs.readFileSync(path.join(root, name + '.json')));
   } };
   set('status', open);
   set('ps', [{ cwd: '/example/unmatched', priced_cost_usd: 99 }, { cwd: checkout, priced_cost_usd: 1.25 }]);
+  set('sql', []);
   set('loops', []);
   set('focus', { ok: true, result: { focus: { navigated: true } } });
   const host = mockHost({ capabilities: ['settings:own', 'notifications:show'], settings: { configPath } });

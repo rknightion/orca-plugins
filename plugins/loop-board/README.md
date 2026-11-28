@@ -22,6 +22,7 @@ Copy the [example](example.json) to `~/.config/orca-plugins/loop-board.json`, or
 | `silentMinutes` | Minutes of unchanged observations of a working root before an amber warning. Default 45, range 1 to 1440. |
 | `notifyLoopDone` | Notify when an observed open run closes. Boolean, default true. |
 | `notifyNeedsYou` | Notify when a successful run-status poll finds a new item for the Needs you section. Boolean, default true. |
+| `rateLimitWarnPercent` | Amber threshold for recent rate-limit usage while a loop is running. Default 80, range 0 to 100. |
 
 Agents poll every 20 seconds, loop runs every 2 minutes, and pull requests every 3 minutes. **Refresh now** starts each configured source that is not already running. The worker checks for configuration changes each minute and stops polling if the file is missing or invalid.
 
@@ -42,6 +43,12 @@ Matching run roots have a card in place of their flat agent row. A card shows el
 Press a routable agent row or **Focus root** to switch Orca to that terminal. The board only runs a terminal switch on press and shows a failure inline. It never sends terminal input.
 
 A run-status closeout stays visible until dismissed. Closeouts with decisions still needed turn the light amber unless a higher-priority problem is present. Dismissal lasts until the worker restarts. On startup, the worker shows closeouts it can rediscover from the last 12 hours. Run-status v1 has no close time, so it uses a nearby catalogue finish when available, or the run start as a conservative bound. A checkout with no discoverable root cannot be polled for new closeouts.
+
+## Rate limits and default branches
+
+With `agentHistoryCli` configured, the board reads the latest usage sample per agent, limit and window every five minutes. Samples older than six hours are not shown. The gauge shows usage and time to reset. While a loop is running, usage at the configured threshold is amber and usage at 95% or more is red. The same usage is neutral when no loop is running.
+
+With `ghCli` and `runStatus` configured, one query every three minutes checks the default branches for repositories with fresh observations of a running loop. A `FAILURE` or `ERROR` rollup shows `main red: owner/name`; pending checks do not colour the board. No query is sent when there are no running repositories.
 
 ## Desktop notifications
 

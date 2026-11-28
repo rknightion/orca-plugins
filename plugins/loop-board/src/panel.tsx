@@ -3,8 +3,10 @@ import {
   RelativeTime, Row, Spinner, Stack, Text, atom, plugin, read, set, shell,
 } from 'orca';
 import type { PanelContext } from 'orca';
+import { RateLimits } from './panel-rate-limits.tsx';
 import { ClosedLoopCard, RunningLoopCard } from './panel-runs.tsx';
 import type { AgentKey, AgentRow, BoardModel, LoopRow, NeedsYouRow, PullRow, SourceState, StallRow } from './protocol.ts';
+import type { DefaultBranchRow } from './sources/default-branches.ts';
 
 const model = atom<BoardModel | null>(null);
 const notice = atom<string | null>(null);
@@ -249,6 +251,18 @@ function Pulls({ source, total, now }: { source: SourceState<PullRow>; total: nu
   </Stack>;
 }
 
+function DefaultBranches({ source, now }: { source: SourceState<DefaultBranchRow>; now: number }) {
+  return <Stack gap="xs">
+    <Heading level={2}>Default branches</Heading>
+    {source.rows.length === 0 ? <EmptyState title="No branch status yet" /> : <List label="Default branches">
+      {source.rows.map(row => <ListItem key={row.repo} title={row.repo} description={row.name}>
+        <Badge tone={row.state === 'FAILURE' || row.state === 'ERROR' ? 'danger' : 'neutral'}>{row.state ?? 'No check status'}</Badge>
+      </ListItem>)}
+    </List>}
+    <SourceFooter source={source} now={now} />
+  </Stack>;
+}
+
 export default function Panel() {
   const current = read(model);
   const error = read(notice);
@@ -268,6 +282,11 @@ export default function Panel() {
           <Agents agents={current.agents} now={current.now} cardRoots={new Set(current.runningCards?.map(card => card.agent.key))} />
           {current.loops && <Loops source={current.loops} now={current.now} />}
           {current.pulls && <Pulls source={current.pulls} total={current.pullsTotal} now={current.now} />}
+          {current.defaultBranches && <DefaultBranches source={current.defaultBranches} now={current.now} />}
+          {current.rateLimits && <Stack gap="xs">
+            <RateLimits {...current.rateLimits} now={current.now} />
+            <SourceFooter source={current.rateLimits} now={current.now} />
+          </Stack>}
         </Stack>}
   </Stack>;
 }
