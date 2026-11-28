@@ -3,11 +3,15 @@ import {
   RelativeTime, Row, Spinner, Stack, Text, atom, plugin, read, set, shell,
 } from 'orca';
 import type { PanelContext } from 'orca';
-import type { AgentRow, BoardModel, LoopRow, NeedsYouRow, PullRow, SourceState, StallRow } from './protocol.ts';
+import { ClosedLoopCard, RunningLoopCard } from './panel-runs.tsx';
+import type { AgentKey, AgentRow, BoardModel, LoopRow, NeedsYouRow, PullRow, SourceState, StallRow } from './protocol.ts';
 
 const model = atom<BoardModel | null>(null);
 const notice = atom<string | null>(null);
+const focusError = atom<string | null>(null);
 const refresh = atom<(() => Promise<void>) | null>(null);
+type Action = (key: string) => Promise<void>;
+const actions = atom<{ focus: Action; dismiss: Action } | null>(null);
 
 export function setup(ctx: PanelContext) {
   let revision = 0;
@@ -29,10 +33,33 @@ export function setup(ctx: PanelContext) {
     set(notice, null);
   }));
   set(refresh, () => request('board.refresh'));
+  let focusRevision = 0;
+  set(focusError, null);
+  set(actions, {
+    async focus(key) {
+      const requested = ++focusRevision;
+      set(focusError, null);
+      try {
+        const result = await plugin.request('board.focus', { key }, { signal: ctx.signal });
+        if (!ctx.signal.aborted && requested === focusRevision && !result.ok) set(focusError, `could not switch: ${result.error}`);
+      } catch {
+        if (!ctx.signal.aborted && requested === focusRevision) set(focusError, 'could not switch: worker unavailable');
+      }
+    },
+    async dismiss(key) {
+      const requested = ++revision;
+      try {
+        const result = await plugin.request('board.dismiss', { key }, { signal: ctx.signal });
+        if (!ctx.signal.aborted && requested === revision) set(model, result);
+      } catch {
+        if (!ctx.signal.aborted && requested === revision) set(notice, 'Could not dismiss the closeout.');
+      }
+    },
+  });
   void request('board.state');
 }
 
-function SourceFooter({ source, now }: { source: SourceState<unknown>; now: number }) {
+function SourceFooter({ source, now }: { source: Omit<SourceState<unknown>, 'rows'>; now: number }) {
   return <Stack gap="xs">
     {source.error !== null && <Callout tone="warning" title={source.status === 'failing' ? 'Source failed' : 'Source warning'}>
       <Text>{source.error}</Text>
@@ -54,9 +81,11 @@ function ageCell(at: number | null, now: number) {
 }
 
 function Agent({ agent, now }: { agent: AgentRow; now: number }) {
-  return <Stack gap="xs">
+  const focus = agent.address ? read(actions)?.focus : undefined;
+  const title = agent.conversationName ?? agent.agentType ?? 'Agent';
+  const detail = <Stack gap="xs">
     <Row gap="xs" wrap>
-      <Text weight="semibold">{agent.conversationName ?? agent.agentType ?? 'Agent'}</Text>
+      {!focus && <Text weight="semibold">{title}</Text>}
       <Badge tone={agent.needsInput || agent.state === 'unknown' ? 'warning' : 'neutral'}>{agent.state}</Badge>
       {ageCell(agent.stateStartedAt, now)}
     </Row>
@@ -68,6 +97,7 @@ function Agent({ agent, now }: { agent: AgentRow; now: number }) {
       {ageCell(lane.startedAt, now)}
     </Row>)}
   </Stack>;
+  return focus ? <List label="Agent"><ListItem title={title} onPress={() => focus(agent.key)}>{detail}</ListItem></List> : detail;
 }
 
 function Workspaces({ rows, now }: { rows: AgentRow[]; now: number }) {
@@ -87,17 +117,18 @@ function Workspaces({ rows, now }: { rows: AgentRow[]; now: number }) {
   </Card>)}</Stack>;
 }
 
-function Agents({ agents, now }: Pick<BoardModel, 'agents' | 'now'>) {
+function Agents({ agents, now, cardRoots }: Pick<BoardModel, 'agents' | 'now'> & { cardRoots: ReadonlySet<AgentKey> }) {
   return <Stack gap="sm">
     <Heading level={2}>Agents</Heading>
     {Object.entries(agents).map(([name, source]) => {
       const old = (agent: AgentRow) => agent.state === 'done' && !agent.needsInput && agent.stateStartedAt !== null
         && now - agent.stateStartedAt > 3_600_000;
-      const recent = source.rows.filter(agent => !old(agent));
-      const earlier = source.rows.filter(old);
+      const flat = source.rows.filter(agent => !cardRoots.has(agent.key));
+      const recent = flat.filter(agent => !old(agent));
+      const earlier = flat.filter(old);
       return <Stack key={name} gap="xs">
         <Heading level={3}>{name}</Heading>
-        {source.rows.length === 0 && <EmptyState title="No agents" />}
+        {flat.length === 0 && <EmptyState title={source.rows.length > 0 ? 'No other agents' : 'No agents'} />}
         {recent.length > 0 && <Workspaces rows={recent} now={now} />}
         {earlier.length > 0 && <Collapsible title={`Earlier finished agents (${earlier.length})`}>
           <Workspaces rows={earlier} now={now} />
@@ -171,6 +202,28 @@ function isGitHub(url: string): boolean {
   catch { return false; }
 }
 
+async function openPull(pull: PullRow) {
+  if (!isGitHub(pull.url)) return;
+  try { await shell.openExternal(pull.url); }
+  catch { set(notice, 'Could not open the pull request.'); }
+}
+
+function RunCards({ runningCards = [], closeoutCards = [], costs, now }: Pick<BoardModel, 'runningCards' | 'closeoutCards' | 'costs' | 'now'>) {
+  const controls = read(actions);
+  return <Stack gap="sm">
+    {runningCards.length > 0 && <Stack gap="xs">
+      <Heading level={2}>Running loops</Heading>
+      {runningCards.map(({ key, ...card }) => <RunningLoopCard key={key} {...card} now={now}
+        onFocus={card.agent.address ? controls?.focus : undefined} onPull={openPull} />)}
+    </Stack>}
+    {closeoutCards.length > 0 && <Stack gap="xs">
+      <Heading level={2}>Closeouts</Heading>
+      {closeoutCards.map(({ key, ...card }) => <ClosedLoopCard key={key} {...card} onDismiss={controls ? () => controls.dismiss(key) : undefined} />)}
+    </Stack>}
+    {costs?.status === 'failing' && <Stack gap="xs"><Text muted>Session costs</Text><SourceFooter source={costs} now={now} /></Stack>}
+  </Stack>;
+}
+
 function Pulls({ source, total, now }: { source: SourceState<PullRow>; total: number | null; now: number }) {
   return <Stack gap="sm">
     <Heading level={2}>Pull requests</Heading>
@@ -182,10 +235,7 @@ function Pulls({ source, total, now }: { source: SourceState<PullRow>; total: nu
         <List label={group.title}>
           {rows.map(pull => <ListItem key={`${pull.repo}#${pull.number}`}
             title={pull.title} description={`${pull.repo} #${pull.number}`}
-            onPress={isGitHub(pull.url) ? async () => {
-              try { await shell.openExternal(pull.url); }
-              catch { set(notice, 'Could not open the pull request.'); }
-            } : undefined}>
+            onPress={isGitHub(pull.url) ? () => openPull(pull) : undefined}>
             <Row gap="xs" wrap>
               {pull.greenForMinutes !== null && <Text muted={!pull.overdue}>{`green for ${pull.greenForMinutes}m`}</Text>}
               {pull.autoMerge && <Badge>auto-merge</Badge>}
@@ -202,17 +252,20 @@ function Pulls({ source, total, now }: { source: SourceState<PullRow>; total: nu
 export default function Panel() {
   const current = read(model);
   const error = read(notice);
+  const terminalError = read(focusError);
   return <Stack gap="md">
     <Row justify="between" align="center" wrap>
       <Heading level={1}>Loop board</Heading>
       <Button icon="refresh" onPress={read(refresh) ?? undefined}>Refresh now</Button>
     </Row>
     {error !== null && <Callout tone="warning" title={error} />}
+    {terminalError !== null && <Callout tone="warning" title={terminalError} />}
     {current === null ? (error === null && <Spinner label="Loading Loop board" />)
       : current.configError !== null ? <Callout tone="danger" title="Configuration error"><Text>{current.configError}</Text></Callout>
         : <Stack gap="md">
           {(current.runStatus || current.needsYou?.length || current.stalls?.length) ? <RunAttention {...current} /> : null}
-          <Agents agents={current.agents} now={current.now} />
+          {(current.runningCards?.length || current.closeoutCards?.length || current.costs?.status === 'failing') ? <RunCards {...current} /> : null}
+          <Agents agents={current.agents} now={current.now} cardRoots={new Set(current.runningCards?.map(card => card.agent.key))} />
           {current.loops && <Loops source={current.loops} now={current.now} />}
           {current.pulls && <Pulls source={current.pulls} total={current.pullsTotal} now={current.now} />}
         </Stack>}

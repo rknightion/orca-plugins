@@ -5,12 +5,17 @@ import type { OrcaWorkerApi } from 'orca/worker';
 import { loadConfig, validateConfig } from './config.ts';
 import type { BoardConfig } from './config.ts';
 import { deriveStatus, trackNeedsInput } from './derive.ts';
-import type { AgentRow, BoardModel, CheckoutKey, LoopRow, PullRow, RunStatusRow, RunStatusSource, SourceState } from './protocol.ts';
+import { buildFocusArgv, parseFocusResult } from './focus.ts';
+import type { FocusResult } from './focus.ts';
+import type { AgentKey, AgentRow, BoardModel, CheckoutKey, LoopRow, PullRow, RunStatusRow, RunStatusSource, SourceState } from './protocol.ts';
 import { agentsPoll, checkoutKey, deriveRunAttention, freshAt, runStatusPoll, trackRootSilence, trackRunNeeds } from './run-attention.ts';
 import { createRunNotifications } from './run-notifications.ts';
 import { run } from './runner.ts';
 import type { RunResult } from './runner.ts';
+import { createCloseoutCards, runningLoopCards } from './run-cards.ts';
 import { agentStateWarning, parseWorktreePs } from './sources/agents.ts';
+import { buildCostsArgv, parseCosts } from './sources/costs.ts';
+import type { CostRow } from './sources/costs.ts';
 import { parseLoops } from './sources/loops.ts';
 import { buildPullsArgv, classifyPull, parsePulls } from './sources/pulls.ts';
 import { buildRunStatusArgv, parseRunStatus } from './sources/run-status.ts';
@@ -19,6 +24,8 @@ declare module 'orca' {
   interface PluginRequests {
     'board.state': { input: Record<string, never>; output: BoardModel };
     'board.refresh': { input: Record<string, never>; output: BoardModel };
+    'board.focus': { input: { key: AgentKey }; output: FocusResult };
+    'board.dismiss': { input: { key: string }; output: BoardModel };
   }
   interface PluginPanelEvents { 'board.changed': BoardModel }
 }
@@ -94,12 +101,18 @@ export default async function activate(orca: OrcaWorkerApi) {
   let agents = new Map<string, Source<AgentRow>>();
   let loops: Source<LoopRow> | null = null;
   let pulls: Source<PullRow> | null = null;
+  let costs: Source<CostRow> | null = null;
+  const closeouts = createCloseoutCards();
   let checkouts = new Map<CheckoutKey, CheckoutSource>();
   const needsSince = new Map<CheckoutKey, Map<string, number>>();
   const observeNotifications = createRunNotifications();
   const active = new Map<string, Active>();
   // Keep this across reloads: a replacement source cannot overlap its old process.
   const inFlight = new Set<string>();
+
+  function runStatusSources(): Record<CheckoutKey, RunStatusSource> {
+    return Object.fromEntries([...checkouts].map(([key, { metadata, source }]) => [key, { ...metadata, ...source.value }]));
+  }
 
   function snapshot(): BoardModel {
     const now = Date.now();
@@ -113,10 +126,15 @@ export default async function activate(orca: OrcaWorkerApi) {
         rows: pulls.value.rows.map(row => ({ ...row, ...classifyPull(row, now, reviewWaitMinutes) })),
       } : null,
       pullsTotal: pulls?.total ?? null,
-      ...(config?.runStatus && Object.keys(config.runStatus).length > 0 ? {
-        runStatus: Object.fromEntries([...checkouts].map(([key, { metadata, source }]) => [key, { ...metadata, ...source.value }])),
-      } : {}),
+      ...(config?.runStatus && Object.keys(config.runStatus).length > 0 ? { runStatus: runStatusSources() } : {}),
     };
+    const closed = closeouts.rows();
+    if (body.runStatus || closed.length) body.closeoutCards = closed;
+    if (body.runStatus) body.runningCards = runningLoopCards(body, costs?.value.rows ?? []);
+    if (costs) {
+      const { rows: _rows, ...sourceState } = costs.value;
+      body.costs = sourceState;
+    }
     const { needsYou, stalls } = deriveRunAttention(body, needsSince, config ?? {}, now);
     if (body.runStatus || needsYou.length) body.needsYou = needsYou;
     if (body.runStatus || stalls.length) body.stalls = stalls;
@@ -125,6 +143,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   function publish(): BoardModel {
+    closeouts.observe(runStatusSources(), loops?.value.rows ?? [], Date.now());
     const model = snapshot();
     void orca.host.call('statusBar.update', { id: 'board', ...model.status })
       .catch(() => orca.log('status bar update failed'));
@@ -298,6 +317,15 @@ export default async function activate(orca: OrcaWorkerApi) {
           return Array.isArray(rows) ? { rows } : rows;
         }, loops);
     }
+    if (!next?.agentHistoryCli) {
+      remove('costs');
+      costs = null;
+    } else {
+      costs = source('costs', buildCostsArgv(next.agentHistoryCli), 300_000, 30_000, json => {
+        const rows = parseCosts(json);
+        return Array.isArray(rows) ? { rows } : rows;
+      }, costs);
+    }
     if (!next?.ghCli) {
       remove('pulls');
       pulls = null;
@@ -350,6 +378,18 @@ export default async function activate(orca: OrcaWorkerApi) {
 
   orca.panels.handle('board.state', snapshot);
   orca.panels.handle('board.refresh', () => refresh() ? publish() : snapshot());
+  orca.panels.handle('board.focus', async (input): Promise<FocusResult> => {
+    if (stopped || !config || typeof input?.key !== 'string') return { ok: false, error: 'unknown agent' };
+    const row = [...agents.values()].flatMap(({ value }) => value.status === 'ok' ? value.rows : [])
+      .find(agent => agent.key === input.key);
+    const argv = buildFocusArgv(config.orcaCli, row);
+    return Array.isArray(argv) ? parseFocusResult(await run(argv, { timeoutMs: 10_000 })) : { ok: false, error: argv.error };
+  });
+  orca.panels.handle('board.dismiss', input => {
+    if (stopped || typeof input?.key !== 'string') return snapshot();
+    closeouts.dismiss(input.key);
+    return publish();
+  });
   orca.commands.register('board.refresh', () => {
     const count = refresh();
     if (count) publish();

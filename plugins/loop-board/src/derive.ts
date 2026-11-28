@@ -71,6 +71,7 @@ export function deriveStatus(
   }
   if (model.loops?.status === 'failing') sourceWarnings.push('loops source failing');
   if (model.pulls?.status === 'failing') sourceWarnings.push('pulls source failing');
+  if (model.costs?.status === 'failing') sourceWarnings.push('session costs source failing');
   for (const source of Object.values(model.runStatus ?? {})) {
     if (source.status === 'failing') sourceWarnings.push(`run-status (${source.environment} · ${source.workspace}) source failing`);
   }
@@ -94,12 +95,16 @@ export function deriveStatus(
     (row.tone === 'danger' ? danger : warning).push(reasonLine(row.workspace, reason));
   }
 
+  const closeouts = (model.closeoutCards ?? []).filter(card => card.closeout?.decisions.length);
+  for (const card of closeouts) warning.push(reasonLine(card.repo ?? card.runId, 'closeout decisions needed'));
+
   const parts = [];
   if (working) parts.push(`${working} working`);
   if (blocks.length) parts.push(`${blocks.length} blocked`);
   if (failing + overdue) parts.push(prCount(failing + overdue));
   if (model.needsYou?.length) parts.push(`${model.needsYou.length} need you`);
   if (stalls.length) parts.push(`${stalls.length} ${stalls.length === 1 ? 'stall' : 'stalls'}`);
+  if (closeouts.length) parts.push(`${closeouts.length} ${closeouts.length === 1 ? 'closeout' : 'closeouts'}`);
   return {
     text: parts.join(' · ') || 'idle',
     tone: danger.length || stalls.some(row => row.tone === 'danger') ? 'danger'

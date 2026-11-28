@@ -35,6 +35,23 @@ test('normalises missing optional fields to null or an empty subagent list', () 
   }]);
 });
 
+test('keeps only valid top-level agent terminal addresses without dropping rows', () => {
+  const json = good();
+  const tree = json.result.worktrees[0];
+  tree.agents = ['term_sample-1', undefined, null, 12, 'term_', 'example-address', 'term_sample\n',
+    'term_sample --json', 'term_sample\0'].map((address, index) => ({
+    address, paneKey: `pane-${index}`, state: 'working',
+    subagents: [{ id: 'lane-a', state: 'working', address: 'term_subagent' }],
+  }));
+  tree.agents[1].handle = 'term_other_field';
+  const rows = parseWorktreePs(json, 'sample');
+  assert.ok(Array.isArray(rows));
+  assert.equal(rows.length, tree.agents.length + 1);
+  assert.equal(rows[0].address, 'term_sample-1');
+  assert.equal(Object.hasOwn(rows[0].subagents[0], 'address'), false);
+  assert.ok(rows.slice(1).every((row) => !Object.hasOwn(row, 'address')));
+});
+
 test('reports the malformed path without accepting a partial snapshot', () => {
   const wrong: unknown = JSON.parse(readFileSync(new URL('../../fixtures/worktree-ps.wrong-shape.json', import.meta.url), 'utf8'));
   for (const json of [wrong, { result: {} }]) {

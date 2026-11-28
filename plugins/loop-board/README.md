@@ -10,7 +10,7 @@ Copy the [example](example.json) to `~/.config/orca-plugins/loop-board.json`, or
 | --- | --- |
 | `orcaCli` | Orca executable on `PATH` or an absolute path. |
 | `environments` | Non-empty list of Orca environment names. Each is polled separately. |
-| `agentHistoryCli` | Optional `agent-history` executable. Omit it to hide loop runs. |
+| `agentHistoryCli` | Optional `agent-history` executable. Omit it to hide the catalogue Loops section and leave priced costs unavailable. |
 | `ghCli` | Optional `gh` executable. Omit it to hide pull requests. The CLI must already be authenticated in Orca's environment. |
 | `owners` | GitHub users or organisations whose repositories count. An empty list applies no owner filter. |
 | `reviewWaitMinutes` | Age of passing checks after which a PR without a review on its current head needs attention. Default 20, range 1 to 1440. |
@@ -34,6 +34,14 @@ For example, a local prefix is `["run-status", "--json"]`. For a remote environm
 The board recognises a top-level agent titled exactly `pi loop run-YYYYMMDD-n` or `claude loop run-YYYYMMDD-n`. The run id in that title must match the checkout's status for needs-you, no-merge and silent-root items. The Needs you section lists requests, parked items and unattended runs with open requests. Closed runs do not add active items.
 
 Missed wake needs only the agents source. The root's last nonblank message line must be `WAITING: <what> until <time>`. Use `YYYY-MM-DDTHH:MM`, optionally with seconds (and fractional seconds) and `Z` or a numeric offset. A missing offset means UTC. The root must have entered its state before the deadline, and the grace period must have passed. Stall checks use fresh successful observations, not just time passing on an old snapshot. A silent root must still be working with the same state start time and message.
+
+## Running loops and closeouts
+
+Matching run roots have a card in place of their flat agent row. A card shows elapsed time, a waiting deadline if known, live lanes and the open pull requests for that repository. The optional session cost poll runs every five minutes. It uses the newest session with the same workspace path and shows only that session's priced cost.
+
+Press a routable agent row or **Focus root** to switch Orca to that terminal. The board only runs a terminal switch on press and shows a failure inline. It never sends terminal input.
+
+A run-status closeout stays visible until dismissed. Closeouts with decisions still needed turn the light amber unless a higher-priority problem is present. Dismissal lasts until the worker restarts. On startup, the worker shows closeouts it can rediscover from the last 12 hours. Run-status v1 has no close time, so it uses a nearby catalogue finish when available, or the run start as a conservative bound. A checkout with no discoverable root cannot be polled for new closeouts.
 
 ## Desktop notifications
 
