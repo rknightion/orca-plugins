@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 2,
+  "id": "loop-board",
+  "name": "Loop board",
+  "version": "0.1.0",
+  "description": "Shows agents, loop runs and pull requests that need attention.",
+  "author": { "name": "Rob Knight" },
+  "license": "MIT",
+  "repository": "https://github.com/rknightion/orca-plugins",
+  "engines": { "orca": ">=1.4.278" },
+  "pluginApi": 1,
+  "execution": "trusted-worker",
+  "main": "src/worker.ts",
+  "capabilities": [{ "kind": "settings:own" }],
+  "contributes": {
+    "panels": [{ "id": "board", "title": "Loop board", "icon": "activity", "entry": "src/panel.tsx", "ui": "components" }],
+    "statusBarItems": [{ "id": "board", "text": "idle", "icon": "activity", "tone": "neutral", "tooltip": "Loop board", "command": "board.show" }],
+    "commands": [
+      { "id": "board.show", "title": "Loop board: show" },
+      { "id": "board.refresh", "title": "Loop board: refresh now" }
+    ],
+    "settings": [{ "key": "configPath", "title": "Configuration file", "description": "Path to the Loop board JSON configuration.", "type": "string", "default": "~/.config/orca-plugins/loop-board.json" }]
+  }
+}

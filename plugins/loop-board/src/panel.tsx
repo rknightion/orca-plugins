@@ -1,0 +1,183 @@
+import {
+  Badge, Button, Callout, Card, Collapsible, EmptyState, Heading, List, ListItem,
+  RelativeTime, Row, Spinner, Stack, Text, atom, plugin, read, set, shell,
+} from 'orca';
+import type { PanelContext } from 'orca';
+import type { AgentRow, BoardModel, LoopRow, PullRow, SourceState } from './protocol.ts';
+
+const model = atom<BoardModel | null>(null);
+const notice = atom<string | null>(null);
+const refresh = atom<(() => Promise<void>) | null>(null);
+
+export function setup(ctx: PanelContext) {
+  let revision = 0;
+  async function request(name: 'board.state' | 'board.refresh') {
+    const requested = ++revision;
+    try {
+      const result = await plugin.request(name, {}, { signal: ctx.signal });
+      if (!ctx.signal.aborted && requested === revision) {
+        set(model, result);
+        set(notice, null);
+      }
+    } catch {
+      if (!ctx.signal.aborted && requested === revision) set(notice, 'Could not reach the Loop board worker.');
+    }
+  }
+  ctx.subscriptions.push(plugin.on('board.changed', next => {
+    revision++;
+    set(model, next);
+    set(notice, null);
+  }));
+  set(refresh, () => request('board.refresh'));
+  void request('board.state');
+}
+
+function SourceFooter({ source, now }: { source: SourceState<unknown>; now: number }) {
+  return <Stack gap="xs">
+    {source.error !== null && <Callout tone="warning" title={source.status === 'failing' ? 'Source failed' : 'Source warning'}>
+      <Text>{source.error}</Text>
+      {source.failingSince !== null && <Text muted>Since <RelativeTime at={Math.min(now, source.failingSince)} /></Text>}
+    </Callout>}
+    <Text muted>
+      {source.lastOkAt === null ? 'No successful poll yet' : <>Last good <RelativeTime at={Math.min(now, source.lastOkAt)} /></>}
+      {source.running ? ' · refreshing' : ''}
+    </Text>
+  </Stack>;
+}
+
+function agentRank(agent: AgentRow): number {
+  return agent.needsInput ? 0 : agent.state === 'working' ? 1 : agent.state === 'unknown' ? 2 : 3;
+}
+
+function ageCell(at: number | null, now: number) {
+  return at === null ? null : <RelativeTime at={Math.min(now, at)} muted />;
+}
+
+function Agent({ agent, now }: { agent: AgentRow; now: number }) {
+  return <Stack gap="xs">
+    <Row gap="xs" wrap>
+      <Text weight="semibold">{agent.conversationName ?? agent.agentType ?? 'Agent'}</Text>
+      <Badge tone={agent.needsInput || agent.state === 'unknown' ? 'warning' : 'neutral'}>{agent.state}</Badge>
+      {ageCell(agent.stateStartedAt, now)}
+    </Row>
+    {agent.mainState !== null && <Text muted>Main agent: {agent.mainState}</Text>}
+    {agent.message !== null && <Text muted>{agent.message}</Text>}
+    {agent.subagents.map(lane => <Row key={lane.key} gap="xs" wrap>
+      <Text>Lane: {lane.description ?? lane.agentType ?? lane.id}</Text>
+      <Badge tone={lane.state === 'blocked' || lane.state === 'waiting' || lane.state === 'unknown' ? 'warning' : 'neutral'}>{lane.state}</Badge>
+      {ageCell(lane.startedAt, now)}
+    </Row>)}
+  </Stack>;
+}
+
+function Workspaces({ rows, now }: { rows: AgentRow[]; now: number }) {
+  const groups = new Map<string, AgentRow[]>();
+  for (const agent of [...rows].sort((a, b) => agentRank(a) - agentRank(b))) {
+    const key = JSON.stringify([agent.workspace, agent.repo, agent.branch]);
+    const group = groups.get(key);
+    if (group) group.push(agent);
+    else groups.set(key, [agent]);
+  }
+  return <Stack gap="sm">{Array.from(groups, ([key, agents]) => <Card key={key}>
+    <Stack gap="sm">
+      <Text weight="semibold">{agents[0].workspace}</Text>
+      {(agents[0].repo || agents[0].branch) && <Text muted>{[agents[0].repo, agents[0].branch].filter(Boolean).join(' · ')}</Text>}
+      {agents.map(agent => <Agent key={agent.key} agent={agent} now={now} />)}
+    </Stack>
+  </Card>)}</Stack>;
+}
+
+function Agents({ agents, now }: Pick<BoardModel, 'agents' | 'now'>) {
+  return <Stack gap="sm">
+    <Heading level={2}>Agents</Heading>
+    {Object.entries(agents).map(([name, source]) => {
+      const old = (agent: AgentRow) => agent.state === 'done' && !agent.needsInput && agent.stateStartedAt !== null
+        && now - agent.stateStartedAt > 3_600_000;
+      const recent = source.rows.filter(agent => !old(agent));
+      const earlier = source.rows.filter(old);
+      return <Stack key={name} gap="xs">
+        <Heading level={3}>{name}</Heading>
+        {source.rows.length === 0 && <EmptyState title="No agents" />}
+        {recent.length > 0 && <Workspaces rows={recent} now={now} />}
+        {earlier.length > 0 && <Collapsible title={`Earlier finished agents (${earlier.length})`}>
+          <Workspaces rows={earlier} now={now} />
+        </Collapsible>}
+        <SourceFooter source={source} now={now} />
+      </Stack>;
+    })}
+  </Stack>;
+}
+
+function Loops({ source, now }: { source: SourceState<LoopRow>; now: number }) {
+  return <Stack gap="sm">
+    <Heading level={2}>Loops</Heading>
+    {source.rows.length === 0 ? <EmptyState title="No recent loop runs" /> : <List label="Loop runs">
+      {source.rows.map(loop => <ListItem key={loop.id} title={`${loop.repo} · Run ${loop.id}`}>
+        <Row gap="xs" wrap><Badge>{loop.status}</Badge>{ageCell(loop.launchedAt, now)}</Row>
+        <Text muted>{loop.lanes} lanes · {loop.commits} commits · {loop.toolErrors} tool errors · {Math.floor(loop.wallSeconds)}s</Text>
+      </ListItem>)}
+    </List>}
+    <SourceFooter source={source} now={now} />
+  </Stack>;
+}
+
+const pullGroups: { title: string; matches: (row: PullRow) => boolean }[] = [
+  { title: 'Failing', matches: row => !row.isDraft && row.cls === 'failing' },
+  { title: 'Awaiting review', matches: row => !row.isDraft && row.cls === 'awaiting-review' },
+  { title: 'Pending', matches: row => !row.isDraft && row.cls === 'pending' },
+  { title: 'Ready', matches: row => !row.isDraft && row.cls === 'ready' },
+  { title: 'Drafts', matches: row => row.isDraft },
+];
+
+function isGitHub(url: string): boolean {
+  if (!url.startsWith('https://github.com/')) return false;
+  try { return new URL(url).origin === 'https://github.com'; }
+  catch { return false; }
+}
+
+function Pulls({ source, total, now }: { source: SourceState<PullRow>; total: number | null; now: number }) {
+  return <Stack gap="sm">
+    <Heading level={2}>Pull requests</Heading>
+    {source.rows.length === 0 && <EmptyState title="No open pull requests" />}
+    {pullGroups.map(group => {
+      const rows = source.rows.filter(group.matches).sort((a, b) => Number(b.overdue) - Number(a.overdue));
+      return rows.length > 0 && <Stack key={group.title} gap="xs">
+        <Heading level={3}>{group.title}</Heading>
+        <List label={group.title}>
+          {rows.map(pull => <ListItem key={`${pull.repo}#${pull.number}`}
+            title={pull.title} description={`${pull.repo} #${pull.number}`}
+            onPress={isGitHub(pull.url) ? async () => {
+              try { await shell.openExternal(pull.url); }
+              catch { set(notice, 'Could not open the pull request.'); }
+            } : undefined}>
+            <Row gap="xs" wrap>
+              {pull.greenForMinutes !== null && <Text muted={!pull.overdue}>{`green for ${pull.greenForMinutes}m`}</Text>}
+              {pull.autoMerge && <Badge>auto-merge</Badge>}
+            </Row>
+          </ListItem>)}
+        </List>
+      </Stack>;
+    })}
+    {total !== null && total > source.rows.length && <Text muted>{`Showing ${source.rows.length} of ${total} pull requests`}</Text>}
+    <SourceFooter source={source} now={now} />
+  </Stack>;
+}
+
+export default function Panel() {
+  const current = read(model);
+  const error = read(notice);
+  return <Stack gap="md">
+    <Row justify="between" align="center" wrap>
+      <Heading level={1}>Loop board</Heading>
+      <Button icon="refresh" onPress={read(refresh) ?? undefined}>Refresh now</Button>
+    </Row>
+    {error !== null && <Callout tone="warning" title={error} />}
+    {current === null ? (error === null && <Spinner label="Loading Loop board" />)
+      : current.configError !== null ? <Callout tone="danger" title="Configuration error"><Text>{current.configError}</Text></Callout>
+        : <Stack gap="md">
+          <Agents agents={current.agents} now={current.now} />
+          {current.loops && <Loops source={current.loops} now={current.now} />}
+          {current.pulls && <Pulls source={current.pulls} total={current.pullsTotal} now={current.now} />}
+        </Stack>}
+  </Stack>;
+}

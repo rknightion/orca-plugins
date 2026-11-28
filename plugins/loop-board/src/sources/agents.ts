@@ -25,11 +25,19 @@ function optionalTimestamp(value: unknown, path: string): number | null {
   return value;
 }
 
-function state(value: unknown, path: string): State {
+const warningsByRows = new WeakMap<AgentRow[], string>();
+
+export function agentStateWarning(rows: AgentRow[]): string | undefined {
+  return warningsByRows.get(rows);
+}
+
+function state(value: unknown, path: string, onUnknown?: (name: string) => void): State {
   const name = string(value, path);
   switch (name) {
     case 'working': case 'blocked': case 'waiting': case 'done': return name;
-    default: return 'unknown';
+    default:
+      onUnknown?.(name);
+      return 'unknown';
   }
 }
 
@@ -37,10 +45,11 @@ function needsInput(value: State): boolean {
   return value === 'blocked' || value === 'waiting';
 }
 
-function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'environment' | 'workspace' | 'repo' | 'branch'>, worktreeId: string): AgentRow {
+function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'environment' | 'workspace' | 'repo' | 'branch'>,
+  worktreeId: string, onUnknown: (name: string) => void): AgentRow {
   const agent = object(value, path);
   const key = `${workspace.environment}|${worktreeId}|${string(agent.paneKey, `${path}.paneKey`)}`;
-  const agentState = state(agent.state, `${path}.state`);
+  const agentState = state(agent.state, `${path}.state`, onUnknown);
   const mainState = agent.mainAgent == null ? null : object(agent.mainAgent, `${path}.mainAgent`).state;
   const rawMessage = optionalString(agent.lastAssistantMessage, `${path}.lastAssistantMessage`);
   const subagents: SubagentRow[] = agent.subagents == null ? [] : array(agent.subagents, `${path}.subagents`).map((value, index) => {
@@ -48,7 +57,7 @@ function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'env
     const subagent = object(value, subpath);
     const id = string(subagent.id, `${subpath}.id`);
     return {
-      id, key: `${key}|${id}`, state: state(subagent.state, `${subpath}.state`),
+      id, key: `${key}|${id}`, state: state(subagent.state, `${subpath}.state`, onUnknown),
       description: optionalString(subagent.description, `${subpath}.description`),
       agentType: optionalString(subagent.agentType, `${subpath}.agentType`),
       startedAt: optionalTimestamp(subagent.startedAt, `${subpath}.startedAt`),
@@ -69,7 +78,11 @@ function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'env
 export function parseWorktreePs(json: unknown, environment: string): AgentRow[] | { error: string } {
   try {
     const result = object(object(json, '$').result, '$.result');
-    return array(result.worktrees, '$.result.worktrees').flatMap((value, index) => {
+    let warning: string | undefined;
+    const onUnknown = (name: string) => {
+      warning ??= `unknown state ${JSON.stringify(name.length > 80 ? `${name.slice(0, 80)}…` : name)}`;
+    };
+    const rows = array(result.worktrees, '$.result.worktrees').flatMap((value, index) => {
       const path = `$.result.worktrees[${index}]`;
       const worktree = object(value, path);
       const id = string(worktree.worktreeId, `${path}.worktreeId`);
@@ -79,8 +92,10 @@ export function parseWorktreePs(json: unknown, environment: string): AgentRow[] 
         branch: optionalString(worktree.branch, `${path}.branch`),
       };
       return array(worktree.agents, `${path}.agents`).map((agent, index) =>
-        parseAgent(agent, `${path}.agents[${index}]`, workspace, id));
+        parseAgent(agent, `${path}.agents[${index}]`, workspace, id, onUnknown));
     });
+    if (warning !== undefined) warningsByRows.set(rows, warning);
+    return rows;
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     return { error: error.message };
