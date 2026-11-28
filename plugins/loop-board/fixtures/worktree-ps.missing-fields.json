@@ -1,0 +1,7 @@
+{
+  "result": {
+    "worktrees": [
+      { "worktreeId": "tree-a", "displayName": "Map editor", "agents": [{ "paneKey": "pane-a", "state": "waiting", "mainAgent": null }] }
+    ]
+  }
+}

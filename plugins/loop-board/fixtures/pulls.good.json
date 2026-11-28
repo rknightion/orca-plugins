@@ -1,0 +1,87 @@
+{
+  "data": {
+    "rateLimit": { "cost": 2, "remaining": 100 },
+    "search": {
+      "issueCount": 52,
+      "nodes": [
+        {
+          "number": 11,
+          "title": "Repair the sort order",
+          "url": "https://github.com/example-org/example-repo/pull/11",
+          "isDraft": false,
+          "repository": { "nameWithOwner": "example-org/example-repo" },
+          "autoMergeRequest": null,
+          "commits": { "nodes": [{ "commit": { "oid": "head-11", "statusCheckRollup": {
+            "state": "FAILURE",
+            "contexts": { "nodes": [{ "__typename": "CheckRun", "name": "unit", "conclusion": "FAILURE", "status": "COMPLETED", "completedAt": "2026-01-01T11:25:00Z" }] }
+          } } }] },
+          "reviews": { "nodes": [{ "state": "APPROVED", "submittedAt": "2026-01-01T11:26:00Z", "commit": { "oid": "head-11" } }] }
+        },
+        {
+          "number": 12,
+          "title": "Rename a label",
+          "url": "https://github.com/example-org/example-repo/pull/12",
+          "isDraft": false,
+          "repository": { "nameWithOwner": "example-org/example-repo" },
+          "autoMergeRequest": null,
+          "commits": { "nodes": [{ "commit": { "oid": "head-12", "statusCheckRollup": {
+            "state": "PENDING",
+            "contexts": { "nodes": [{ "__typename": "CheckRun", "name": "unit", "conclusion": null, "status": "IN_PROGRESS", "completedAt": null }] }
+          } } }] },
+          "reviews": { "nodes": [] }
+        },
+        {
+          "number": 13,
+          "title": "Document the colour scale",
+          "url": "https://github.com/example-org/example-repo/pull/13",
+          "isDraft": false,
+          "repository": { "nameWithOwner": "example-org/example-repo" },
+          "autoMergeRequest": { "enabledAt": "2026-01-01T10:00:00Z" },
+          "commits": { "nodes": [{ "commit": { "oid": "head-13", "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": { "nodes": [
+              { "__typename": "StatusContext", "context": "build", "state": "SUCCESS", "createdAt": "2026-01-01T11:35:00Z" },
+              { "__typename": "CheckRun", "name": "unit", "conclusion": "SUCCESS", "status": "COMPLETED", "completedAt": "2026-01-01T11:20:00Z" }
+            ] }
+          } } }] },
+          "reviews": { "nodes": [{ "state": "APPROVED", "submittedAt": "2026-01-01T11:44:00Z", "commit": { "oid": "old-13" } }] }
+        },
+        {
+          "number": 14,
+          "title": "Align the grid",
+          "url": "https://github.com/example-org/example-repo/pull/14",
+          "isDraft": false,
+          "repository": { "nameWithOwner": "example-org/example-repo" },
+          "autoMergeRequest": { "enabledAt": "2026-01-01T10:00:00Z" },
+          "commits": { "nodes": [{ "commit": { "oid": "head-14", "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": { "nodes": [{ "__typename": "CheckRun", "name": "unit", "conclusion": "SUCCESS", "status": "COMPLETED", "completedAt": "2026-01-01T11:30:00Z" }] }
+          } } }] },
+          "reviews": { "nodes": [{ "state": "COMMENTED", "submittedAt": "2026-01-01T11:51:00Z", "commit": { "oid": "head-14" } }] }
+        },
+        {
+          "number": 15,
+          "title": "Try a different layout",
+          "url": "https://github.com/example-org/example-repo/pull/15",
+          "isDraft": true,
+          "repository": { "nameWithOwner": "example-org/example-repo" },
+          "autoMergeRequest": null,
+          "commits": { "nodes": [{ "commit": { "oid": "head-15", "statusCheckRollup": {
+            "state": "ERROR", "contexts": { "nodes": [] }
+          } } }] },
+          "reviews": { "nodes": [] }
+        },
+        {
+          "number": 16,
+          "title": "Add an index",
+          "url": "https://github.com/example-org/example-repo/pull/16",
+          "isDraft": false,
+          "repository": { "nameWithOwner": "example-org/example-repo" },
+          "autoMergeRequest": null,
+          "commits": { "nodes": [{ "commit": { "oid": "head-16", "statusCheckRollup": null } }] },
+          "reviews": { "nodes": [] }
+        }
+      ]
+    }
+  }
+}

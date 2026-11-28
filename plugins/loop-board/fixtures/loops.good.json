@@ -1,0 +1,8 @@
+[
+  { "loop_run_id": 1, "status": "finished", "repo_slug": "example/atlas", "launch_ts": "2025-01-01T11:00:00+00:00", "wall_s": 3600, "lanes": 3, "commits": 2, "tool_errors": 1, "extra": true },
+  { "loop_run_id": 2, "status": "stale", "repo_slug": "example/sundial", "launch_ts": "2025-01-01T10:59:59+00:00", "wall_s": 3600, "lanes": 4, "commits": 0, "tool_errors": 2 },
+  { "loop_run_id": 3, "status": "running", "repo_slug": "example/atlas", "launch_ts": "2025-01-01T09:00:00+00:00", "wall_s": 0, "lanes": 2, "commits": 0, "tool_errors": 0 },
+  { "loop_run_id": 4, "status": "running", "repo_slug": "example/sundial", "launch_ts": "2025-01-01T20:00:00+01:00", "wall_s": 3, "lanes": 1, "commits": 0, "tool_errors": 0 },
+  { "loop_run_id": 5, "status": "stale", "repo_slug": "example/atlas", "launch_ts": "2025-01-01T20:00:00+00:00", "wall_s": 50.5, "lanes": 1, "commits": 0, "tool_errors": 0 },
+  { "loop_run_id": 6, "status": "finished", "repo_slug": "example/atlas", "launch_ts": "2025-01-01T23:00:00+00:00", "wall_s": 3601, "lanes": 1, "commits": 1, "tool_errors": 0 }
+]
