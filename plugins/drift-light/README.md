@@ -25,6 +25,21 @@ path or refusing an invalid or unreadable configuration clears them all. Definit
 are not stored, so after a restart, a replacement using the same ID and producing
 exactly the same fingerprint cannot be distinguished.
 
+## Groups, history and fix hints
+
+Group checks with `group`, for example by host. Groups appear in the order their first
+check appears in the file. Checks stay in config order within each group, and ungrouped
+checks come last. This does not change the order used by **Run all now**.
+
+Each check shows up to 24 completed results as dots, oldest first. The worker uses the
+same `storage:own` permission to save just the result and time against each check ID,
+separately from acknowledgements. The history is restored on restart; it does not include
+commands, output or pending runs. Removing a check from a valid config drops its history.
+
+A Drift or Error row, including an acknowledged one, shows any configured `fix` as
+selectable text under **To fix, run:**. Drift light never runs that text or offers an
+action to run it. Review the hint before using it yourself.
+
 ## Configuration
 
 Use [example.json](example.json) as a starting point. Replace the example commands with
@@ -45,6 +60,8 @@ Each check takes these fields:
 | --- | --- |
 | `id` | Unique non-empty identifier. |
 | `label` | Non-empty name shown in the panel and tooltip. |
+| `group` | Optional group label shown in the panel. |
+| `fix` | Optional literal fix hint, a string of up to 300 characters. Display only. |
 | `argv` | Non-empty array: the executable followed by its arguments. The worker does not run a shell or expand arguments. |
 | `everyMinutes` | Interval from 5 to 1440 minutes. Default 60. |
 | `timeoutSeconds` | Timeout from 5 to 3600 seconds. Default 300. |

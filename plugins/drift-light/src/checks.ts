@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CheckConfig, Config } from './config.ts';
-import type { CheckState } from './protocol.ts';
+import type { CheckState, HistoryRow } from './protocol.ts';
 import { createLimiter, run } from './runner.ts';
 import type { RunResult } from './runner.ts';
 
@@ -32,10 +32,13 @@ type Entry = { definition: CheckConfig; state: CheckState; timer?: ReturnType<ty
 function newEntry(definition: CheckConfig): Entry {
   const { id, label } = definition;
   return { definition, state: { id, label, result: 'never-run', running: false, lastRunAt: null,
-    durationMs: null, exitCode: null, outputTail: '' } };
+    durationMs: null, exitCode: null, outputTail: '',
+    ...(definition.group === undefined ? {} : { group: definition.group }),
+    ...(definition.fix === undefined ? {} : { fix: definition.fix }) } };
 }
 
-export function createScheduler(changed: () => void, log: (line: string) => void) {
+export function createScheduler(changed: () => void, log: (line: string) => void,
+  onComplete?: (id: string, row: HistoryRow) => void) {
   let entries = new Map<string, Entry>();
   const activeIds = new Set<string>();
   const queue = createLimiter(2);
@@ -59,8 +62,10 @@ export function createScheduler(changed: () => void, log: (line: string) => void
           const logId = check.id.replaceAll('\r', '\\r').replaceAll('\n', '\\n');
           log(`check ${logId}: ${result} exit=${exitCode} ${durationMs}ms`);
           if (!current()) return; // Never post stale results into a replacement row.
-          entry.state = { ...entry.state, result, exitCode, durationMs, lastRunAt: Date.now(),
+          const at = Date.now();
+          entry.state = { ...entry.state, result, exitCode, durationMs, lastRunAt: at,
             outputTail: outputTail(completed), running: false };
+          onComplete?.(check.id, { result, at });
           changed();
         } finally {
           activeIds.delete(check.id);

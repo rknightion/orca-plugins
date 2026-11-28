@@ -1,3 +1,5 @@
+export type HistoryRow = { result: 'ok' | 'drift' | 'error'; at: number };
+
 export type CheckState = {
   id: string;
   label: string;
@@ -9,6 +11,9 @@ export type CheckState = {
   outputTail: string;
   fingerprint?: string;
   acknowledged?: boolean;
+  group?: string;
+  fix?: string;
+  history?: readonly HistoryRow[];
 };
 
 export type DriftModel = {

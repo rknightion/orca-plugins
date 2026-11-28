@@ -6,7 +6,8 @@ import { createScheduler } from './checks.ts';
 import { configMtime, defaultConfigPath, loadConfig, validateConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { deriveStatus } from './derive.ts';
-import type { DriftModel } from './protocol.ts';
+import { appendHistory, historyKey, restoreHistory } from './history.ts';
+import type { DriftModel, HistoryRow } from './protocol.ts';
 import { run } from './runner.ts';
 import type { RunResult } from './runner.ts';
 import { serialStorage } from './storage.ts';
@@ -70,11 +71,27 @@ export default async function activate(orca: OrcaWorkerApi) {
   let polling = false;
   let configTimer: ReturnType<typeof setInterval> | undefined;
   let acknowledgements = new Map<string, Acknowledgement>();
+  let history = new Map<string, HistoryRow[]>();
   const storage = serialStorage(orca.storage);
   const initialNow = Date.now();
   let model: DriftModel = { checks: [], configError: null, now: initialNow,
     status: { text: 'drift …', tone: 'neutral', tooltip: 'Drift light' } };
-  const scheduler = createScheduler(publish, line => { if (!stopped) orca.log(line); });
+  const scheduler = createScheduler(publish, line => { if (!stopped) orca.log(line); }, (id, row) => {
+    history.set(id, appendHistory(history.get(id) ?? [], row));
+    saveHistory();
+  });
+
+  function saveHistory() {
+    void storage.set(historyKey, Array.from(history, ([id, rows]) => ({ id, rows }))).catch(() => {
+      if (!stopped) orca.log('could not save drift history');
+    });
+  }
+
+  function retainHistory(ids: ReadonlySet<string>) {
+    const before = history.size;
+    for (const id of history.keys()) if (!ids.has(id)) history.delete(id);
+    if (history.size !== before) saveHistory();
+  }
 
   function saveAcknowledgements() {
     return storage.set(acknowledgementKey, [...acknowledgements.values()]).catch(() => {
@@ -86,7 +103,9 @@ export default async function activate(orca: OrcaWorkerApi) {
     if (stopped) return;
     const now = Date.now();
     let cleared = false;
-    const checks = scheduler.states().map(check => {
+    const checks = scheduler.states().map(state => {
+      const rows = history.get(state.id);
+      const check = rows ? { ...state, history: rows } : state;
       const fingerprint = failureFingerprint(check);
       const ack = acknowledgements.get(check.id);
       // Restored records are pending until the first completed result confirms or clears them.
@@ -133,6 +152,7 @@ export default async function activate(orca: OrcaWorkerApi) {
       const next = typeof setting === 'string' ? setting : defaultConfigPath;
       if (config && next === path && configMtime(next) === mtimeMs) return;
       const pathChanged = path !== undefined && next !== path;
+      if (pathChanged) retainHistory(new Set());
       path = next;
       const loaded = loadConfig(next, validateConfig);
       if (!loaded.ok) {
@@ -149,6 +169,7 @@ export default async function activate(orca: OrcaWorkerApi) {
         }
         if (before !== acknowledgements.size) void saveAcknowledgements();
       }
+      retainHistory(new Set(loaded.config.checks.map(check => check.id)));
       config = loaded.config;
       mtimeMs = loaded.mtimeMs;
       configError = null;
@@ -205,11 +226,14 @@ export default async function activate(orca: OrcaWorkerApi) {
     clearInterval(configTimer);
     scheduler.clear();
   };
-  try {
-    acknowledgements = restoreAcknowledgements(await storage.get(acknowledgementKey));
-  } catch {
-    if (!stopped) orca.log('could not read drift acknowledgements');
-  }
+  await Promise.all([
+    storage.get(acknowledgementKey).then(value => { acknowledgements = restoreAcknowledgements(value); }).catch(() => {
+      if (!stopped) orca.log('could not read drift acknowledgements');
+    }),
+    storage.get(historyKey).then(value => { history = restoreHistory(value); }).catch(() => {
+      if (!stopped) orca.log('could not read drift history');
+    }),
+  ]);
   await reload(true);
   if (!stopped) configTimer = setInterval(() => { void reload(); }, 60_000);
 }
