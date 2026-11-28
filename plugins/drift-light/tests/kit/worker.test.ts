@@ -4,11 +4,14 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { mockHost, mountWorker } from 'orca/testing';
+import { hostError, mockHost, mountWorker } from 'orca/testing';
+import type { MockHostOptions } from 'orca/testing';
 import type { DriftModel } from '../../src/protocol.ts';
 import * as worker from '../../src/worker.ts';
 
-async function fixture(t: TestContext) {
+const ackKey = 'drift.acknowledgements';
+
+async function fixture(t: TestContext, options: MockHostOptions = {}) {
   const dir = mkdtempSync('/tmp/drift-worker-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   function script(name: string, body: string) {
@@ -41,8 +44,9 @@ esac`);
   }
   configure();
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(2020, 0, 1, 8) });
-  const host = mockHost({ capabilities: ['settings:own'], settings: { configPath: path } });
-  const mounted = await mountWorker(worker, { host, commands: ['drift.show', 'drift.runAll'] });
+  const host = mockHost({ capabilities: ['settings:own', 'storage:own'], ...options, settings: { configPath: path } });
+  const mount = () => mountWorker(worker, { host, commands: ['drift.show', 'drift.runAll'] });
+  let mounted = await mount();
   t.after(() => mounted.deactivate());
   async function state() { return await mounted.request('drift.state', {}) as DriftModel; }
   async function tick(ms: number) { t.mock.timers.tick(ms); await setImmediate(); }
@@ -53,8 +57,129 @@ esac`);
       await setImmediate();
     }
   }
-  return { configure, checks, drift, path, host, mounted, state, tick, settled };
+  async function acknowledge(row: DriftModel['checks'][number], acknowledged = true) {
+    return await mounted.request('drift.acknowledge', { id: row.id, fingerprint: row.fingerprint ?? '', acknowledged }) as DriftModel;
+  }
+  async function restart() {
+    await mounted.deactivate();
+    mounted = await mount();
+  }
+  return { configure, checks, drift, path, host, get mounted() { return mounted; }, state, tick, settled, acknowledge, restart };
 }
+
+test('restores matching failures on restart, then forgets changed and clean results', { timeout: 3000 }, async t => {
+  const f = await fixture(t);
+  await f.tick(30_000);
+  const original = await f.settled();
+  const [ok, drift, error] = original.checks;
+  assert.equal((await f.acknowledge(ok)).status.text, 'drift 1 ?1');
+  await f.acknowledge(error);
+  const green = await f.acknowledge(drift);
+  assert.equal(green.status.text, 'drift ok');
+  assert.equal(green.checks[1].result, 'drift');
+  assert.equal(green.checks[1].acknowledged, true);
+  assert.deepEqual(f.host.data().storage, { [ackKey]: [
+    { id: error.id, fingerprint: error.fingerprint, at: green.now },
+    { id: drift.id, fingerprint: drift.fingerprint, at: green.now },
+  ] });
+
+  await f.restart();
+  assert.equal((await f.state()).status.tone, 'neutral');
+  await f.tick(30_000);
+  const restored = await f.settled();
+  assert.equal(restored.status.tone, 'success');
+  assert.equal(restored.checks[1].acknowledged, true);
+  assert.equal(restored.checks[2].acknowledged, true);
+
+  writeFileSync(f.drift, '#!/bin/sh\nprintf "something else\\n"; exit 1\n');
+  writeFileSync(f.checks[2].argv[0], '#!/bin/sh\nexit 0\n');
+  await f.mounted.request('drift.run', {});
+  const changed = await f.settled();
+  assert.equal(changed.status.text, 'drift 1');
+  assert.ok(changed.checks.every(row => !row.acknowledged));
+  assert.equal((await f.acknowledge(drift)).status.text, 'drift 1'); // Stale panel action.
+  await f.restart(); // Also waits for the automatic clears to reach storage.
+  assert.deepEqual(f.host.data().storage[ackKey], []);
+});
+
+test('keeps an acknowledgement through an unchanged reload, but not a replacement in flight', { timeout: 3000 }, async t => {
+  const f = await fixture(t);
+  await f.tick(30_000);
+  const original = await f.settled();
+  await f.acknowledge(original.checks[1]);
+  f.configure(f.checks, 1);
+  await f.tick(30_000);
+  assert.equal((await f.state()).checks[1].acknowledged, true);
+
+  const running = await f.mounted.request('drift.run', { id: 'pins' }) as DriftModel;
+  assert.equal(running.checks[1].running, true);
+  assert.equal(running.checks[1].acknowledged, true);
+  f.configure([{ ...f.checks[1], label: 'New pins' }]);
+  await f.tick(60_000);
+  const replacement = await f.settled();
+  assert.equal(replacement.checks[0].label, 'New pins');
+  assert.equal(replacement.checks[0].fingerprint, original.checks[1].fingerprint);
+  assert.equal(replacement.status.text, 'drift 1');
+  await f.restart();
+  assert.deepEqual(f.host.data().storage[ackKey], []);
+});
+
+test('serialises writes and restores after an in-flight write on worker handoff', { timeout: 3000 }, async t => {
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  let stored: unknown;
+  let writes = 0;
+  const f = await fixture(t, { results: {
+    'storage.get': () => ({ value: stored ?? null }),
+    'storage.set': async ({ value }: { value: unknown }) => {
+      if (++writes === 1) await delayed;
+      stored = value;
+      return { ok: true };
+    },
+  } });
+  await f.tick(30_000);
+  const row = (await f.settled()).checks[1];
+  const ack = f.acknowledge(row);
+  try {
+    await setImmediate();
+    assert.equal(writes, 1);
+    const unack = f.acknowledge(row, false);
+    await setImmediate();
+    assert.equal(writes, 1);
+    const restart = f.restart();
+    await setImmediate();
+    assert.equal(f.host.callsOf('storage.get').length, 1);
+    release();
+    await Promise.all([ack, unack, restart]);
+    assert.equal(writes, 2);
+    assert.deepEqual(stored, []);
+    await f.tick(30_000);
+    assert.equal((await f.settled()).checks[1].acknowledged, undefined);
+  } finally {
+    release();
+    await ack.catch(() => {});
+  }
+});
+
+test('ignores malformed storage and runs normally after storage errors', { timeout: 3000 }, async t => {
+  const f = await fixture(t, { storage: { [ackKey]: [
+    null, { id: 'pins', fingerprint: 'wrong', at: 100 }, { id: 'health', fingerprint: 'a'.repeat(64), at: -1 },
+  ] } });
+  await f.tick(30_000);
+  const original = await f.settled();
+  assert.equal(original.status.text, 'drift 1 ?1');
+  f.host.respond('storage.set', () => { throw hostError('action_failed'); });
+  assert.equal((await f.acknowledge(original.checks[2])).status.text, 'drift 1');
+  assert.ok(f.mounted.logs.includes('could not save drift acknowledgements'));
+  f.host.respond('storage.set', { ok: true });
+  await f.acknowledge(original.checks[1]);
+  assert.equal(f.host.callsOf('storage.set').length, 2);
+  f.host.respond('storage.get', () => { throw hostError('action_failed'); });
+  await f.restart();
+  await f.tick(30_000);
+  assert.equal((await f.settled()).status.text, 'drift 1 ?1');
+  assert.ok(f.mounted.logs.includes('could not read drift acknowledgements'));
+});
 
 test('starts at 30 seconds, runs in order, and reports all three results', { timeout: 3000 }, async t => {
   const f = await fixture(t);

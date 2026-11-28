@@ -1,8 +1,29 @@
 # Drift light
 
 Drift light runs read-only checks in the Orca desktop worker. Green means every check
-passed; amber means a check found drift or could not determine the result. Open the
-panel from the status item to see each result and its output, or to run a check now.
+passed or its current failure was acknowledged. Amber means a check found drift or could
+not determine the result, and that failure has not been acknowledged. Open the panel
+from the status item to see each result and its output, or to run a check now.
+
+## Acknowledging a known failure
+
+Choose **Acknowledge** on a Drift or Error row to stop that failure affecting the light.
+The row still shows its actual result and output, with a muted **Acknowledged** badge.
+Choose **Unacknowledge** to count the failure again. A clean result, a different result
+or exit code, or different text in the output tail clears the acknowledgement. Changes
+only to runs of digits in the tail (such as timestamps) do not clear it.
+
+Acknowledgements use Orca's plugin storage (`storage:own`, which requires approval).
+Only the check ID, a SHA-256 fingerprint and the time of acknowledgement are saved.
+After a restart, an acknowledgement takes effect only when the same ID reports the
+same failure. If storage is unavailable, checks still run and acknowledgements may not
+survive a restart.
+
+During a configuration reload, unchanged check definitions keep their acknowledgements.
+Replacing or removing a check clears its acknowledgement; changing the configuration
+path or refusing an invalid or unreadable configuration clears them all. Definitions
+are not stored, so after a restart, a replacement using the same ID and producing
+exactly the same fingerprint cannot be distinguished.
 
 ## Configuration
 
@@ -45,6 +66,6 @@ interval and skips a tick if already running or queued. The worker looks for con
 changes once a minute. Changed and new checks run immediately after reload; invalid or
 missing configuration stops scheduled checks and shows `config error`. A reload does not
 terminate children already running. The worker discards obsolete results and does not save
-check state or output to disk. The status tooltip shows the last update time; an old time
+raw check output or full check state to disk. The status tooltip shows the last update time; an old time
 can indicate the worker stopped. Orca limits the tooltip to 256 characters, so long
 summaries are shortened there. Check output is still available in the panel.

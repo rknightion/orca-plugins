@@ -10,7 +10,7 @@ export function deriveStatus(checks: CheckState[], configError: string | null, n
   let errors = 0;
   const reasons: string[] = [];
   for (const check of checks) {
-    if (check.result === 'ok') continue;
+    if (check.result === 'ok' || (check.acknowledged && (check.result === 'drift' || check.result === 'error'))) continue;
     if (check.result === 'drift') drift++;
     if (check.result === 'error') errors++;
     const first = check.outputTail.split('\n', 1)[0];
