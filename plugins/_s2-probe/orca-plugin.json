@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 2,
+  "id": "s2-probe",
+  "name": "S2 Probe",
+  "version": "0.1.0",
+  "description": "A counter for checking the Orca worker and panel test kit.",
+  "engines": { "orca": ">=1.4.278" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      { "id": "counter", "title": "Counter", "icon": "blocks", "entry": "src/panel.tsx", "ui": "components" }
+    ]
+  },
+  "capabilities": [{ "kind": "storage:own" }]
+}
