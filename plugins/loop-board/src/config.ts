@@ -9,6 +9,7 @@ export const runAttentionDefaults = {
 export type RunAttentionConfig = Partial<typeof runAttentionDefaults>;
 
 export type NotificationConfig = { notifyLoopDone: boolean; notifyNeedsYou: boolean };
+export const defaultRateLimitWarnPercent = 80;
 
 export type BoardConfig = RunAttentionConfig & NotificationConfig & {
   orcaCli: string;
@@ -16,6 +17,7 @@ export type BoardConfig = RunAttentionConfig & NotificationConfig & {
   agentHistoryCli?: string;
   ghCli?: string;
   runStatus?: Record<string, string[]>;
+  rateLimitWarnPercent?: number;
   owners: string[];
   reviewWaitMinutes: number;
   blockedAfterSeconds: number;
@@ -62,7 +64,7 @@ export function loadConfig<T>(path: string, validate: (raw: unknown) => T | Conf
 
 const keys = new Set([
   'orcaCli', 'environments', 'agentHistoryCli', 'ghCli', 'owners', 'reviewWaitMinutes', 'blockedAfterSeconds',
-  'runStatus', 'notifyLoopDone', 'notifyNeedsYou', ...Object.keys(runAttentionDefaults),
+  'runStatus', 'notifyLoopDone', 'notifyNeedsYou', 'rateLimitWarnPercent', ...Object.keys(runAttentionDefaults),
 ]);
 
 function requiredString(value: unknown, path: string): string {
@@ -112,6 +114,9 @@ export function validateConfig(raw: unknown): BoardConfig | ConfigError {
     };
     if (values.agentHistoryCli !== undefined) config.agentHistoryCli = requiredString(values.agentHistoryCli, '$.agentHistoryCli');
     if (values.ghCli !== undefined) config.ghCli = requiredString(values.ghCli, '$.ghCli');
+    if (values.rateLimitWarnPercent !== undefined) {
+      config.rateLimitWarnPercent = boundedNumber(values.rateLimitWarnPercent, '$.rateLimitWarnPercent', 0, 100, defaultRateLimitWarnPercent);
+    }
     if (values.runStatus !== undefined) {
       if (values.runStatus === null || typeof values.runStatus !== 'object' || Array.isArray(values.runStatus)) {
         throw new Error('$.runStatus: expected object keyed by environment name');

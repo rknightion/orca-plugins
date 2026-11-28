@@ -13,6 +13,17 @@ test('validates minimal configuration and applies defaults', () => {
   });
 });
 
+test('validates an optional rate limit threshold as a finite percentage', () => {
+  for (const threshold of [0, 80.5, 100]) {
+    assert.deepEqual(validateConfig({ ...raw, rateLimitWarnPercent: threshold }), { ...validateConfig(raw), rateLimitWarnPercent: threshold });
+  }
+  for (const threshold of [-1, 101, Infinity, '80', null]) {
+    assert.deepEqual(validateConfig({ ...raw, rateLimitWarnPercent: threshold }), {
+      error: '$.rateLimitWarnPercent: expected number between 0 and 100',
+    });
+  }
+});
+
 test('notification options accept booleans only', () => {
   for (const key of ['notifyLoopDone', 'notifyNeedsYou'] as const) {
     assert.deepEqual(validateConfig({ ...raw, [key]: false }), { ...validateConfig(raw), [key]: false });

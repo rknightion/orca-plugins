@@ -6,5 +6,6 @@
   "runStatus": { "example": ["run-status", "--json"] },
   "owners": ["example-org"],
   "reviewWaitMinutes": 20,
-  "blockedAfterSeconds": 60
+  "blockedAfterSeconds": 60,
+  "rateLimitWarnPercent": 80
 }

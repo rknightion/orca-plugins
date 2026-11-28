@@ -1,4 +1,6 @@
 import type { CloseoutCard, RunningCard } from './run-cards.ts';
+import type { DefaultBranchRow } from './sources/default-branches.ts';
+import type { RateLimitRow } from './sources/rate-limits.ts';
 
 export type AgentKey = string;
 export type SubagentKey = string;
@@ -133,6 +135,8 @@ export type BoardModel = {
   runningCards?: RunningCard[];
   closeoutCards?: CloseoutCard[];
   costs?: Omit<SourceState<never>, 'rows'>;
+  rateLimits?: SourceState<RateLimitRow> & { warnPercent: number; loopRunning: boolean };
+  defaultBranches?: SourceState<DefaultBranchRow>;
   needsYou?: NeedsYouRow[];
   stalls?: StallRow[];
   configError: string | null;
