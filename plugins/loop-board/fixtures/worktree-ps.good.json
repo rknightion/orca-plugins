@@ -1,0 +1,36 @@
+{
+  "result": {
+    "worktrees": [
+      {
+        "worktreeId": "tree-a",
+        "displayName": "Map editor",
+        "repo": "example/atlas",
+        "branch": "refs/heads/labels",
+        "agents": [
+          {
+            "paneKey": "pane-a",
+            "state": "working",
+            "agentType": "example-agent",
+            "conversationName": "Label the map",
+            "lastAssistantMessage": "The labels are ready for review.",
+            "mainAgent": { "state": "done" },
+            "stateStartedAt": 1735732800000,
+            "subagents": [
+              { "id": "lane-a", "state": "blocked", "startedAt": 1735732860000, "agentType": "example-agent", "description": "Check labels" },
+              { "id": "lane-b", "state": "working", "description": "Check the key" },
+              { "id": "lane-c", "state": "done" }
+            ]
+          }
+        ]
+      },
+      {
+        "worktreeId": "tree-b",
+        "displayName": "Tile preview",
+        "repo": "example/atlas",
+        "branch": "refs/heads/tiles",
+        "agents": [{ "paneKey": "pane-a", "state": "done" }]
+      },
+      { "worktreeId": "tree-c", "displayName": "Unopened map", "agents": [] }
+    ]
+  }
+}
