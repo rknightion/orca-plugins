@@ -14,6 +14,8 @@ export type CheckConfig = {
   okExitCodes: number[];
   driftExitCodes: number[];
   driftIfOutputContains?: string;
+  group?: string;
+  fix?: string;
 };
 export type Config = { orcaCli: string; concurrency: number; checks: CheckConfig[] };
 
@@ -110,8 +112,8 @@ export function validateConfig(raw: unknown): Config | { error: string } {
     const definitions = checks.map((rawCheck: unknown, i): CheckConfig => {
       const path = `$.checks[${i}]`;
       const { id, label, argv, everyMinutes = 60, timeoutSeconds = 300, okExitCodes = [0], driftExitCodes = [1],
-        driftIfOutputContains } = object(rawCheck, path, ['id', 'label', 'argv', 'everyMinutes', 'timeoutSeconds',
-        'okExitCodes', 'driftExitCodes', 'driftIfOutputContains']);
+        driftIfOutputContains, group, fix } = object(rawCheck, path, ['id', 'label', 'argv', 'everyMinutes', 'timeoutSeconds',
+        'okExitCodes', 'driftExitCodes', 'driftIfOutputContains', 'group', 'fix']);
       const key = text(id, `${path}.id`);
       if (ids.has(key)) invalid(`${path}.id`, 'duplicate id');
       ids.add(key);
@@ -122,16 +124,28 @@ export function validateConfig(raw: unknown): Config | { error: string } {
         }
         return arg;
       });
-      const check = {
+      const check: CheckConfig = {
         id: key, label: text(label, `${path}.label`), argv: args,
         everyMinutes: number(everyMinutes, `${path}.everyMinutes`, 5, 1440),
         timeoutSeconds: number(timeoutSeconds, `${path}.timeoutSeconds`, 5, 3600),
         okExitCodes: exitCodes(okExitCodes, `${path}.okExitCodes`),
         driftExitCodes: exitCodes(driftExitCodes, `${path}.driftExitCodes`),
       };
-      if (driftIfOutputContains === undefined) return check;
-      if (typeof driftIfOutputContains !== 'string') invalid(`${path}.driftIfOutputContains`, 'expected a string');
-      return { ...check, driftIfOutputContains };
+      if (driftIfOutputContains !== undefined) {
+        if (typeof driftIfOutputContains !== 'string') invalid(`${path}.driftIfOutputContains`, 'expected a string');
+        check.driftIfOutputContains = driftIfOutputContains;
+      }
+      if (group !== undefined) {
+        if (typeof group !== 'string') invalid(`${path}.group`, 'expected a string');
+        check.group = group;
+      }
+      if (fix !== undefined) {
+        if (typeof fix !== 'string' || fix.length > 600 || [...fix].length > 300) {
+          invalid(`${path}.fix`, 'expected a string of at most 300 characters');
+        }
+        check.fix = fix;
+      }
+      return check;
     });
     return { orcaCli: cli, concurrency: slots, checks: definitions };
   } catch (error) {

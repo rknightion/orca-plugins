@@ -3,7 +3,8 @@ import {
   Row, Spinner, Stack, Text, atom, plugin, read, set,
 } from 'orca'
 import type { PanelContext } from 'orca'
-import type { DriftModel } from './protocol.ts'
+import { groupChecks } from './groups.ts'
+import type { DriftModel, HistoryRow } from './protocol.ts'
 
 type Check = DriftModel['checks'][number]
 
@@ -19,6 +20,12 @@ const results = {
   drift: { text: 'Drift', tone: 'warning' },
   error: { text: 'Error', tone: 'warning' },
 } as const
+
+const dots = {
+  ok: { glyph: '●', tone: 'success' },
+  drift: { glyph: '◉', tone: 'warning' },
+  error: { glyph: '○', tone: 'danger' },
+} as const satisfies Record<HistoryRow['result'], { glyph: string; tone: string }>
 
 export function setup({ signal, subscriptions }: PanelContext) {
   let posts = 0
@@ -92,6 +99,20 @@ function checkRow(check: Check, now: number, busy: boolean, actions: Actions) {
           <Text size="xs" muted>Duration: {check.durationMs === null ? 'Unavailable' : `${check.durationMs} ms`}</Text>
           <Text size="xs" muted>Exit code: {check.exitCode ?? 'Unavailable'}</Text>
         </Row>
+        {check.history && check.history.length > 0 && (
+          <Row gap="xs" wrap>
+            <Text size="xs" muted>History:</Text>
+            {check.history.map(({ result }, i) => (
+              <Text key={i} size="xs" tone={dots[result].tone}>{dots[result].glyph}</Text>
+            ))}
+          </Row>
+        )}
+        {check.fix !== undefined && (check.result === 'drift' || check.result === 'error') && (
+          <Stack gap="xs">
+            <Text size="xs" muted>To fix, run:</Text>
+            <Code block>{check.fix}</Code>
+          </Stack>
+        )}
         {check.outputTail && (
           <Collapsible title="Output" defaultOpen={false}>
             <Code block>{check.outputTail}</Code>
@@ -124,7 +145,19 @@ export default function Panel() {
         <Callout tone="danger" title="Configuration error"><Text>{state.configError}</Text></Callout>
       ) : state.checks.length === 0 ? (
         <EmptyState title="No checks configured" />
-      ) : controls && state.checks.map(check => checkRow(check, state.now, busy, controls)))}
+      ) : controls && (
+        <Stack gap="md">
+          {state.checks.some(check => check.history?.length) && (
+            <Text size="xs" muted>History, oldest first: ● OK · ◉ Drift · ○ Error</Text>
+          )}
+          {[...groupChecks(state.checks)].map(([group, checks]) => (
+            <Stack key={group === undefined ? 'ungrouped' : `group:${group}`} gap="md">
+              {group && <Heading level={2}>{group}</Heading>}
+              {checks.map(check => checkRow(check, state.now, busy, controls))}
+            </Stack>
+          ))}
+        </Stack>
+      ))}
     </Stack>
   )
 }

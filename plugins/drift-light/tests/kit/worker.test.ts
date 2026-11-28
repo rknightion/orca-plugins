@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
+import { basename, join } from 'node:path';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { hostError, mockHost, mountWorker } from 'orca/testing';
 import type { MockHostOptions } from 'orca/testing';
+import type { OrcaWorkerApi } from 'orca/worker';
 import type { DriftModel } from '../../src/protocol.ts';
 import * as worker from '../../src/worker.ts';
 
 const ackKey = 'drift.acknowledgements';
+const historyKey = 'drift.history';
 
-async function fixture(t: TestContext, options: MockHostOptions = {}) {
+async function fixture(t: TestContext, options: MockHostOptions = {}, beforeAckWrite?: () => Promise<void>) {
   const dir = mkdtempSync('/tmp/drift-worker-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   function script(name: string, body: string) {
@@ -20,12 +22,19 @@ async function fixture(t: TestContext, options: MockHostOptions = {}) {
     return path;
   }
   const path = join(dir, 'drift.json');
-  const drift = script('drift', 'printf "out of date\\n"; exit 1');
+  // Change the outcomes without rewriting a just-run executable or changing its argv.
+  const resultSwitch = `ORCA_TEST_${basename(dir).replaceAll('-', '_')}`;
+  const whenChanged = (body: string) => `if [ "$${resultSwitch}" = 1 ]; then ${body}; fi\n`;
+  function changeResults() {
+    t.after(() => { delete process.env[resultSwitch]; });
+    process.env[resultSwitch] = '1';
+  }
+  const drift = script('drift', whenChanged('printf "something else\\n"; exit 1') + 'printf "out of date\\n"; exit 1');
   const owns = script('ok', 'printf "current\\n"');
   const checks = [
     { id: 'files', label: 'Files', argv: [owns], everyMinutes: 5 },
     { id: 'pins', label: 'Pins', argv: [drift] },
-    { id: 'health', label: 'Health', argv: [script('error', 'printf "unavailable\\n" >&2; exit 2')] },
+    { id: 'health', label: 'Health', argv: [script('error', whenChanged('exit 0') + 'printf "unavailable\\n" >&2; exit 2')] },
   ];
   const cli = script('orca', `
 case "$1 $2 $3" in
@@ -45,16 +54,26 @@ esac`);
   configure();
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(2020, 0, 1, 8) });
   const host = mockHost({ capabilities: ['settings:own', 'storage:own'], ...options, settings: { configPath: path } });
-  const mount = () => mountWorker(worker, { host, commands: ['drift.show', 'drift.runAll'] });
+  const module = beforeAckWrite ? { ...worker, default: (orca: OrcaWorkerApi) => worker.default({
+    ...orca, storage: { ...orca.storage, async set(key, value) {
+      // Hold the ack write outside the host so unrelated kit acts can settle.
+      if (key === ackKey) await beforeAckWrite();
+      return orca.storage.set(key, value);
+    } },
+  }) } : worker;
+  const mount = () => mountWorker(module, { host, commands: ['drift.show', 'drift.runAll'] });
   let mounted = await mount();
   t.after(() => mounted.deactivate());
   async function state() { return await mounted.request('drift.state', {}) as DriftModel; }
   async function tick(ms: number) { t.mock.timers.tick(ms); await setImmediate(); }
-  async function settled() {
+  async function settled(phase = 'checks') {
+    const deadline = performance.now() + 2_000;
     while (true) {
       const latest = await state();
-      if (latest.checks.every(check => !check.running)) return latest;
-      await setImmediate();
+      const running = latest.checks.filter(check => check.running);
+      if (running.length === 0) return latest;
+      if (performance.now() >= deadline) assert.fail(`${phase} did not settle: ${running.map(check => check.id).join(', ')}`);
+      await setTimeout(5, undefined, { signal: t.signal });
     }
   }
   async function acknowledge(row: DriftModel['checks'][number], acknowledged = true) {
@@ -64,13 +83,13 @@ esac`);
     await mounted.deactivate();
     mounted = await mount();
   }
-  return { configure, checks, drift, path, host, get mounted() { return mounted; }, state, tick, settled, acknowledge, restart };
+  return { configure, checks, drift, path, host, get mounted() { return mounted; }, state, tick, settled, acknowledge, restart, changeResults };
 }
 
 test('restores matching failures on restart, then forgets changed and clean results', { timeout: 3000 }, async t => {
   const f = await fixture(t);
   await f.tick(30_000);
-  const original = await f.settled();
+  const original = await f.settled('initial checks');
   const [ok, drift, error] = original.checks;
   assert.equal((await f.acknowledge(ok)).status.text, 'drift 1 ?1');
   await f.acknowledge(error);
@@ -78,24 +97,30 @@ test('restores matching failures on restart, then forgets changed and clean resu
   assert.equal(green.status.text, 'drift ok');
   assert.equal(green.checks[1].result, 'drift');
   assert.equal(green.checks[1].acknowledged, true);
-  assert.deepEqual(f.host.data().storage, { [ackKey]: [
+  assert.deepEqual(f.host.data().storage[ackKey], [
     { id: error.id, fingerprint: error.fingerprint, at: green.now },
     { id: drift.id, fingerprint: drift.fingerprint, at: green.now },
-  ] });
+  ]);
+  const history = f.host.data().storage[historyKey] as { id: string; rows: unknown[] }[];
+  assert.deepEqual(Object.fromEntries(history.map(({ id, rows }) => [id, rows])), Object.fromEntries(original.checks.map(check => [
+    check.id, [{ result: check.result, at: check.lastRunAt }],
+  ])));
 
   await f.restart();
   assert.equal((await f.state()).status.tone, 'neutral');
   await f.tick(30_000);
-  const restored = await f.settled();
+  const restored = await f.settled('checks after restart');
   assert.equal(restored.status.tone, 'success');
   assert.equal(restored.checks[1].acknowledged, true);
   assert.equal(restored.checks[2].acknowledged, true);
 
-  writeFileSync(f.drift, '#!/bin/sh\nprintf "something else\\n"; exit 1\n');
-  writeFileSync(f.checks[2].argv[0], '#!/bin/sh\nexit 0\n');
+  f.changeResults();
   await f.mounted.request('drift.run', {});
-  const changed = await f.settled();
+  const changed = await f.settled('checks after changing outcomes');
   assert.equal(changed.status.text, 'drift 1');
+  assert.equal(changed.checks[1].outputTail, 'something else');
+  assert.notEqual(changed.checks[1].fingerprint, drift.fingerprint);
+  assert.equal(changed.checks[2].result, 'ok');
   assert.ok(changed.checks.every(row => !row.acknowledged));
   assert.equal((await f.acknowledge(drift)).status.text, 'drift 1'); // Stale panel action.
   await f.restart(); // Also waits for the automatic clears to reach storage.
@@ -127,16 +152,8 @@ test('keeps an acknowledgement through an unchanged reload, but not a replacemen
 test('serialises writes and restores after an in-flight write on worker handoff', { timeout: 3000 }, async t => {
   let release!: () => void;
   const delayed = new Promise<void>(resolve => { release = resolve; });
-  let stored: unknown;
   let writes = 0;
-  const f = await fixture(t, { results: {
-    'storage.get': () => ({ value: stored ?? null }),
-    'storage.set': async ({ value }: { value: unknown }) => {
-      if (++writes === 1) await delayed;
-      stored = value;
-      return { ok: true };
-    },
-  } });
+  const f = await fixture(t, {}, async () => { if (++writes === 1) await delayed; });
   await f.tick(30_000);
   const row = (await f.settled()).checks[1];
   const ack = f.acknowledge(row);
@@ -148,11 +165,11 @@ test('serialises writes and restores after an in-flight write on worker handoff'
     assert.equal(writes, 1);
     const restart = f.restart();
     await setImmediate();
-    assert.equal(f.host.callsOf('storage.get').length, 1);
+    assert.deepEqual(f.host.callsOf('storage.get'), [{ key: ackKey }, { key: historyKey }]);
     release();
     await Promise.all([ack, unack, restart]);
     assert.equal(writes, 2);
-    assert.deepEqual(stored, []);
+    assert.deepEqual(f.host.data().storage[ackKey], []);
     await f.tick(30_000);
     assert.equal((await f.settled()).checks[1].acknowledged, undefined);
   } finally {
@@ -168,13 +185,20 @@ test('ignores malformed storage and runs normally after storage errors', { timeo
   await f.tick(30_000);
   const original = await f.settled();
   assert.equal(original.status.text, 'drift 1 ?1');
-  f.host.respond('storage.set', () => { throw hostError('action_failed'); });
+  f.host.respond('storage.set', ({ key }: { key: string }) => {
+    if (key === ackKey) throw hostError('action_failed');
+    return { ok: true };
+  });
   assert.equal((await f.acknowledge(original.checks[2])).status.text, 'drift 1');
   assert.ok(f.mounted.logs.includes('could not save drift acknowledgements'));
   f.host.respond('storage.set', { ok: true });
   await f.acknowledge(original.checks[1]);
-  assert.equal(f.host.callsOf('storage.set').length, 2);
-  f.host.respond('storage.get', () => { throw hostError('action_failed'); });
+  assert.equal(f.host.callsOf('storage.set').filter(call =>
+    call !== null && typeof call === 'object' && 'key' in call && call.key === ackKey).length, 2);
+  f.host.respond('storage.get', ({ key }: { key: string }) => {
+    if (key === ackKey) throw hostError('action_failed');
+    return { value: f.host.data().storage[historyKey] ?? null };
+  });
   await f.restart();
   await f.tick(30_000);
   assert.equal((await f.settled()).status.text, 'drift 1 ?1');
