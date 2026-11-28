@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { deriveStatus } from '../../src/derive.ts';
+import type { CheckState } from '../../src/protocol.ts';
+
+const now = new Date(2020, 0, 1, 14, 2).getTime();
+for (const [text, tone, results, error] of [
+  ['config error', 'danger', ['ok'], 'missing file'],
+  ['drift ok', 'success', ['ok', 'ok'], null],
+  ['drift …', 'neutral', ['never-run', 'ok'], null],
+  ['drift 1', 'warning', ['drift', 'never-run'], null],
+  ['drift ?2', 'warning', ['error', 'error'], null],
+  ['drift 1 ?1', 'warning', ['drift', 'error', 'ok'], null],
+] as const) {
+  test(`${text} has ${tone} tone and a timestamp`, () => {
+    const checks: CheckState[] = results.map((result, i) => ({
+      id: String(i), label: `Sample ${i}`, result, running: false, lastRunAt: null,
+      durationMs: null, exitCode: null, outputTail: result === 'never-run' ? '' : 'First line\nSecond line',
+    }));
+    const status = deriveStatus(checks, error, now);
+    assert.equal(status.text, text);
+    assert.equal(status.tone, tone);
+    assert.ok(status.tooltip.endsWith('updated 14:02'));
+    assert.ok(!status.tooltip.includes('Second line'));
+    if (error) assert.ok(status.tooltip.includes(error));
+    else for (const check of checks) {
+      assert.equal(status.tooltip.includes(check.label), check.result !== 'ok');
+      if (check.result === 'error' || check.result === 'drift') {
+        assert.ok(status.tooltip.includes(`${check.label}: First line`));
+      }
+    }
+  });
+}
