@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "loop-board",
   "name": "Loop board",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shows agents, loop runs and pull requests that need attention.",
   "author": { "name": "Rob Knight" },
   "license": "MIT",

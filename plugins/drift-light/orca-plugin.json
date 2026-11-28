@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "drift-light",
   "name": "Drift light",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Run read-only checks on a schedule and see which ones report drift or could not run.",
   "author": { "name": "Rob Knight" },
   "license": "MIT",

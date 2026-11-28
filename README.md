@@ -1,17 +1,17 @@
 # Orca plugins
 
-Two read-only status plugins for the Orca desktop app:
+Two status plugins for the Orca desktop app:
 
-- **Loop board** shows agents, loop runs and open pull requests that need attention.
-- **Drift light** runs configured check commands and shows their latest results.
+- **Loop board** shows agents, live runs, closeouts and work that needs your attention. It can switch to an agent's terminal and notify you when an observed loop closes.
+- **Drift light** runs configured read-only checks, groups their results, and keeps a short history. You can acknowledge a known failure without hiding it.
 
 ## Install and configure
 
 Install each plugin from a Git tag, using Orca's plugin CLI:
 
 ```sh
-orca plugin install https://github.com/rknightion/orca-plugins/tree/v0.1.0/plugins/loop-board
-orca plugin install https://github.com/rknightion/orca-plugins/tree/v0.1.0/plugins/drift-light
+orca plugin install https://github.com/rknightion/orca-plugins/tree/v0.2.0/plugins/loop-board
+orca plugin install https://github.com/rknightion/orca-plugins/tree/v0.2.0/plugins/drift-light
 ```
 
 Review the requested access in Orca before approving a plugin. These trusted workers run commands
