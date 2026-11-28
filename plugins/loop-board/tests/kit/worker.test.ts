@@ -36,7 +36,21 @@ async function awaitValue<T>(read: () => T | undefined | Promise<T | undefined>,
   assert.fail(reason);
 }
 
-async function fixture(t: TestContext) {
+const runId = 'run-20300101-1';
+const firstCheckout = "/example/one; echo 'literal $HOME'";
+const secondCheckout = '/example/two';
+const checkoutAgents = () => ({ result: { worktrees: [firstCheckout, secondCheckout, '/example/ordinary'].map((path, i) => ({
+  worktreeId: `tree-${i}`, path, displayName: 'Same workspace', repo: 'example/demo',
+  agents: [{ paneKey: 'pane-1', state: 'working', parentPaneKey: null, mainAgent: { state: 'done' },
+    conversationName: i === 2 ? 'Work on the plugin' : `pi loop ${runId}`, stateStartedAt: now - 60 * 60_000 }],
+})) } });
+const runStatus = (checkout: string, what: string, overrides = {}) => ({ version: 1, checkout, repo: 'example/demo', run: {
+  id: runId, dir: `${checkout}/codex/${runId}`, protocol: 'v5', startedAt: new Date(now).toISOString(),
+  unattended: false, closed: false, needsYou: [{ lane: 'build', pr: 12, what }], needsYouAt: null,
+  parked: [], closeout: null, lastMergedAt: null, ...overrides,
+} });
+
+async function fixture(t: TestContext, withRunStatus = false) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now });
   const dir = mkdtempSync(join(tmpdir(), 'loop-board-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -48,7 +62,9 @@ const path = require('node:path');
 const root = path.dirname(process.argv[1]);
 const args = process.argv.slice(2);
 const source = args[0] === 'worktree' ? args[3] : args[0] === '--format' ? 'loops'
-  : args[0] === 'api' ? 'pulls' : args[0] === 'plugin' ? args[1] : '';
+  : args[0] === 'api' ? 'pulls' : args[0] === 'plugin' ? args[1]
+  : args[0] === 'run-status' ? args.at(-1) === ${JSON.stringify(firstCheckout)} ? 'status-one'
+    : args.at(-1) === ${JSON.stringify(secondCheckout)} ? 'status-two' : 'unexpected-status' : '';
 const file = name => path.join(root, name);
 fs.appendFileSync(file('starts-' + source), JSON.stringify(args) + '\\n');
 const hold = file('hold-' + source);
@@ -65,7 +81,11 @@ else {
 }
 `, { mode: 0o700 });
   const set = (name: string, value: unknown) => writeFileSync(join(dir, `${name}.json`), JSON.stringify(value), { mode: 0o600 });
-  set('alpha', agents('blocked'));
+  set('alpha', withRunStatus ? checkoutAgents() : agents('blocked'));
+  if (withRunStatus) {
+    set('status-one', runStatus(firstCheckout, 'Approve the first change'));
+    set('status-two', runStatus(secondCheckout, 'Approve the second change'));
+  }
   set('beta', agents('done', 'Other workspace'));
   set('loops', loops(1));
   set('pulls', pulls('Example change'));
@@ -75,7 +95,8 @@ else {
   ] } });
   set('open', {});
   const configPath = join(dir, 'config.json');
-  const config = { orcaCli: cli, environments: ['alpha', 'beta'], agentHistoryCli: cli, ghCli: cli, owners: ['example'] };
+  const config = { orcaCli: cli, environments: ['alpha', 'beta'], agentHistoryCli: cli, ghCli: cli, owners: ['example'],
+    ...(withRunStatus ? { runStatus: { alpha: [cli, 'run-status', '--json'] } } : {}) };
   set('config', config);
   const host = mockHost({ capabilities: ['settings:own'], settings: { configPath } });
   const worker = await mountWorker(main, { host, commands: ['board.refresh', 'board.show'] });
@@ -102,6 +123,79 @@ else {
   const statusCalls = () => host.callsOf('statusBar.update') as BoardModel['status'][];
   return { set, config, configPath, worker, state, wait, ready, calls, hold, release, statusCalls };
 }
+
+test('discovers run-status on the first agent poll and separates same-named checkouts through refresh and reload', async t => {
+  const f = await fixture(t, true);
+  const first = await f.wait(m => m.needsYou?.length === 2 || m.configError !== null, 'run-status starts without a clock tick');
+  assert.equal(first.configError, null);
+  assert.match(first.status.text, /2 need you/);
+  const sources = Object.values(first.runStatus ?? {});
+  assert.equal(sources.length, 2);
+  assert.deepEqual(f.calls('status-one'), [['run-status', '--json', firstCheckout]]);
+  assert.deepEqual(f.calls('status-two'), [['run-status', '--json', secondCheckout]]);
+  assert.deepEqual(f.calls('unexpected-status'), []);
+  const initial = first.needsYou!.find(row => row.reason === 'Approve the first change')!;
+  assert.notEqual(first.needsYou![0].key, first.needsYou![1].key);
+  f.hold('status-two');
+  f.set('status-one', runStatus(firstCheckout, 'Approve the first change', { unattended: true }));
+  f.set('status-two', { version: 7 });
+  t.mock.timers.tick(50_000);
+  await f.worker.request('board.refresh', {});
+  const updated = await f.wait(m => m.needsYou?.length === 3, 'the first checkout refreshes while the second is held');
+  assert.equal(updated.needsYou!.find(row => row.key === initial.key)?.firstSeenAt, now);
+  await awaitValue(() => f.calls('status-two').length === 2 ? true : undefined, 'held run-status process started');
+  await f.worker.request('board.refresh', {});
+  assert.equal(f.calls('status-two').length, 2);
+  f.set('config', { ...f.config, runStatus: { alpha: [f.config.orcaCli, 'run-status', '--json', '--replacement'] } });
+  t.mock.timers.tick(10_000);
+  await f.wait(m => m.runStatus?.[initial.checkoutKey]?.status === 'ok'
+    && f.calls('status-one').at(-1)?.includes('--replacement') === true, 'replacement for the first checkout runs');
+  assert.equal(f.calls('status-two').length, 2, 'reload cannot overlap the held process');
+  f.release('status-two');
+  const failed = await f.wait(m => Object.values(m.runStatus ?? {}).some(s => s.path === secondCheckout && s.status === 'failing'),
+    'the replacement process reports failure');
+  assert.equal(f.calls('status-two').length, 3);
+  assert.equal(f.calls('status-two').at(-1)?.includes('--replacement'), true);
+  const secondSource = Object.values(failed.runStatus!).find(s => s.path === secondCheckout)!;
+  assert.equal(secondSource.rows[0].run?.needsYou[0].what, 'Approve the second change');
+  assert.match(secondSource.error ?? '', /version/);
+  assert.match(failed.status.tooltip, /run-status .*source failing/);
+  const closeout = { landed: ['Example change'], parked: [], decisions: [] };
+  f.set('status-one', runStatus(firstCheckout, 'Approve the first change', { closed: true, closeout }));
+  f.set('status-two', runStatus(secondCheckout, 'Approve the second change', { startedAt: new Date(now - 4 * 3_600_000).toISOString() }));
+  await f.worker.request('board.refresh', {});
+  const recovered = await f.wait(m => m.runStatus?.[initial.checkoutKey]?.rows[0].run?.closed === true
+    && m.stalls?.some(s => s.kind === 'no-merge') === true, 'closed run is retained as the other checkout recovers');
+  assert.deepEqual(recovered.runStatus![initial.checkoutKey].rows[0].run?.closeout, closeout);
+  assert.deepEqual(recovered.needsYou?.map(row => row.reason), ['Approve the second change']);
+  assert.equal(recovered.stalls?.length, 1);
+  assert.equal(recovered.status.tone, 'danger');
+  assert.match(recovered.status.tooltip, /No merge for/);
+  assert.deepEqual(f.worker.refusals, []);
+});
+
+test('raises and clears missed wake through the agent source with no run-status command', async t => {
+  const f = await fixture(t);
+  await f.ready();
+  const deadline = now - 15 * 60_000;
+  const alpha = checkoutAgents();
+  const agent = alpha.result.worktrees[0].agents[0];
+  Object.assign(agent, { lastAssistantMessage: 'x'.repeat(210) + '\nWAITING: review the map until ' + new Date(deadline).toISOString() });
+  f.set('alpha', alpha);
+  await f.worker.request('board.refresh', {});
+  const stalled = await f.wait(m => m.stalls?.some(s => s.kind === 'missed-wake') === true, 'fresh agents-only poll detects missed wake');
+  assert.equal(stalled.runStatus, undefined);
+  assert.equal(stalled.stalls?.length, 1);
+  assert.equal(stalled.agents.alpha.rows[0].message, 'x'.repeat(200));
+  assert.equal(stalled.status.tone, 'danger');
+  assert.match(stalled.status.tooltip, /Missed wake: review the map/);
+  agent.stateStartedAt = deadline;
+  f.set('alpha', alpha);
+  await f.worker.request('board.refresh', {});
+  const resumed = await f.wait(m => m.agents.alpha.rows[0]?.stateStartedAt === deadline, 'agent resumes at the deadline');
+  assert.equal(resumed.stalls?.length ?? 0, 0);
+  assert.equal(resumed.status.tone, 'neutral');
+});
 
 test('publishes amber then red for a waiting lane and ages the same pull row between polls', async t => {
   const f = await fixture(t);

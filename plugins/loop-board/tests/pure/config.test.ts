@@ -24,6 +24,21 @@ test('rejects invalid types, empty environments and unknown keys by path', () =>
   }
 });
 
+test('accepts optional run-status argv by environment and rejects malformed entries', () => {
+  const runStatus = { sample: ['ssh', 'example.invalid', 'run-status', '--json'] };
+  const timers = { needsYouRedMinutes: 5, wakeGraceMinutes: 0, noMergeWarnHours: 2, silentMinutes: 15 };
+  assert.deepEqual(validateConfig({ ...raw, runStatus, ...timers }), { ...validateConfig(raw), runStatus, ...timers });
+  for (const [invalid, path] of [[[], '$.runStatus:'], [{ other: ['tool'] }, '$.runStatus.other:'],
+    [{ sample: [] }, '$.runStatus.sample:'], [{ sample: ['tool', '\0'] }, '$.runStatus.sample[1]:']] as const) {
+    const result = validateConfig({ ...raw, runStatus: invalid });
+    assert.ok('error' in result && result.error.startsWith(path));
+  }
+  for (const overrides of [{ wakeGraceMinutes: -1 }, { needsYouRedMinutes: 0 }, { silentMinutes: Infinity }, { noMergeWarnHours: 3.1 }]) {
+    const result = validateConfig({ ...raw, ...overrides });
+    assert.ok('error' in result && result.error.startsWith(`$.${Object.keys(overrides)[0]}:`));
+  }
+});
+
 test('enforces inclusive threshold bounds', () => {
   for (const [key, min, max] of [['reviewWaitMinutes', 1, 1440], ['blockedAfterSeconds', 10, 3600]] as const) {
     for (const value of [min, max]) {

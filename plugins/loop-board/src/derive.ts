@@ -71,9 +71,16 @@ export function deriveStatus(
   }
   if (model.loops?.status === 'failing') sourceWarnings.push('loops source failing');
   if (model.pulls?.status === 'failing') sourceWarnings.push('pulls source failing');
+  for (const source of Object.values(model.runStatus ?? {})) {
+    if (source.status === 'failing') sourceWarnings.push(`run-status (${source.environment} · ${source.workspace}) source failing`);
+  }
 
   const danger: string[] = [];
   const warning: string[] = [];
+  const reasonLine = (workspace: string, reason: string) => `${workspace}: ${reason}`.replace(/[\r\n]+/g, ' ');
+  const stalls = model.stalls ?? [];
+  const stallReasons = [...stalls].sort((a, b) => Number(b.tone === 'danger') - Number(a.tone === 'danger'))
+    .map(row => reasonLine(row.workspace, row.reason));
   const thresholdMs = config === null ? Infinity : config.blockedAfterSeconds * 1000;
   for (const { ageMs, label } of blocks.sort((a, b) => b.ageMs - a.ageMs)) {
     const reasons = ageMs >= thresholdMs ? danger : warning;
@@ -82,14 +89,21 @@ export function deriveStatus(
   if (failing) danger.push(`${prCount(failing)} failing`);
   if (overdue) warning.push(`${prCount(overdue)} awaiting review`);
   warning.push(...sourceWarnings);
+  for (const row of model.needsYou ?? []) {
+    const reason = row.kind === 'parked' ? `Parked: ${row.reason}` : row.reason;
+    (row.tone === 'danger' ? danger : warning).push(reasonLine(row.workspace, reason));
+  }
 
   const parts = [];
   if (working) parts.push(`${working} working`);
   if (blocks.length) parts.push(`${blocks.length} blocked`);
   if (failing + overdue) parts.push(prCount(failing + overdue));
+  if (model.needsYou?.length) parts.push(`${model.needsYou.length} need you`);
+  if (stalls.length) parts.push(`${stalls.length} ${stalls.length === 1 ? 'stall' : 'stalls'}`);
   return {
     text: parts.join(' · ') || 'idle',
-    tone: danger.length ? 'danger' : warning.length ? 'warning' : 'neutral',
-    tooltip: [...[...danger, ...warning].slice(0, 3), footer].join('\n'),
+    tone: danger.length || stalls.some(row => row.tone === 'danger') ? 'danger'
+      : warning.length || stalls.length ? 'warning' : 'neutral',
+    tooltip: [...[...stallReasons, ...danger, ...warning].slice(0, 3), footer].join('\n'),
   };
 }

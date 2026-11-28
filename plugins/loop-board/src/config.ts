@@ -2,11 +2,18 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export type BoardConfig = {
+export const runAttentionDefaults = {
+  needsYouRedMinutes: 30, wakeGraceMinutes: 10, noMergeWarnHours: 2.5, silentMinutes: 45,
+};
+
+export type RunAttentionConfig = Partial<typeof runAttentionDefaults>;
+
+export type BoardConfig = RunAttentionConfig & {
   orcaCli: string;
   environments: string[];
   agentHistoryCli?: string;
   ghCli?: string;
+  runStatus?: Record<string, string[]>;
   owners: string[];
   reviewWaitMinutes: number;
   blockedAfterSeconds: number;
@@ -53,6 +60,7 @@ export function loadConfig<T>(path: string, validate: (raw: unknown) => T | Conf
 
 const keys = new Set([
   'orcaCli', 'environments', 'agentHistoryCli', 'ghCli', 'owners', 'reviewWaitMinutes', 'blockedAfterSeconds',
+  'runStatus', ...Object.keys(runAttentionDefaults),
 ]);
 
 function requiredString(value: unknown, path: string): string {
@@ -94,6 +102,20 @@ export function validateConfig(raw: unknown): BoardConfig | ConfigError {
     };
     if (values.agentHistoryCli !== undefined) config.agentHistoryCli = requiredString(values.agentHistoryCli, '$.agentHistoryCli');
     if (values.ghCli !== undefined) config.ghCli = requiredString(values.ghCli, '$.ghCli');
+    if (values.runStatus !== undefined) {
+      if (values.runStatus === null || typeof values.runStatus !== 'object' || Array.isArray(values.runStatus)) {
+        throw new Error('$.runStatus: expected object keyed by environment name');
+      }
+      config.runStatus = Object.fromEntries(Object.entries(values.runStatus).map(([name, prefix]) => {
+        const path = `$.runStatus.${name}`;
+        if (!environments.includes(name)) throw new Error(`${path}: environment is not configured`);
+        return [name, stringList(prefix, path, true)];
+      }));
+    }
+    for (const [key, min, max] of [['needsYouRedMinutes', 1, 1440], ['wakeGraceMinutes', 0, 1440],
+      ['noMergeWarnHours', 0.01, 3], ['silentMinutes', 1, 1440]] as const) {
+      if (values[key] !== undefined) config[key] = boundedNumber(values[key], `$.${key}`, min, max, runAttentionDefaults[key]);
+    }
     return config;
   } catch (error) {
     if (!(error instanceof Error)) throw error;

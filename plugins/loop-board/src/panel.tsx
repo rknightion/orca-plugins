@@ -3,7 +3,7 @@ import {
   RelativeTime, Row, Spinner, Stack, Text, atom, plugin, read, set, shell,
 } from 'orca';
 import type { PanelContext } from 'orca';
-import type { AgentRow, BoardModel, LoopRow, PullRow, SourceState } from './protocol.ts';
+import type { AgentRow, BoardModel, LoopRow, NeedsYouRow, PullRow, SourceState, StallRow } from './protocol.ts';
 
 const model = atom<BoardModel | null>(null);
 const notice = atom<string | null>(null);
@@ -73,7 +73,7 @@ function Agent({ agent, now }: { agent: AgentRow; now: number }) {
 function Workspaces({ rows, now }: { rows: AgentRow[]; now: number }) {
   const groups = new Map<string, AgentRow[]>();
   for (const agent of [...rows].sort((a, b) => agentRank(a) - agentRank(b))) {
-    const key = JSON.stringify([agent.workspace, agent.repo, agent.branch]);
+    const key = agent.workspaceId ?? agent.workspacePath ?? JSON.stringify([agent.workspace, agent.repo, agent.branch]);
     const group = groups.get(key);
     if (group) group.push(agent);
     else groups.set(key, [agent]);
@@ -105,6 +105,42 @@ function Agents({ agents, now }: Pick<BoardModel, 'agents' | 'now'>) {
         <SourceFooter source={source} now={now} />
       </Stack>;
     })}
+  </Stack>;
+}
+
+function RunAttention({ needsYou = [], stalls = [], runStatus, now }: Pick<BoardModel, 'needsYou' | 'stalls' | 'runStatus' | 'now'>) {
+  const context = (row: NeedsYouRow | StallRow) => {
+    const path = runStatus?.[row.checkoutKey]?.path;
+    return [row.environment, row.workspace, row.runId, path].filter(Boolean).join(' · ');
+  };
+  const sources = Object.entries(runStatus ?? {});
+  const failing = sources.filter(([, source]) => source.status === 'failing').length;
+  return <Stack gap="sm">
+    {(runStatus || needsYou.length > 0) && <Stack gap="xs">
+      <Heading level={2}>Needs you</Heading>
+      {needsYou.length === 0 ? <EmptyState title="No items need you" /> : <List label="Needs you">
+        {needsYou.map(item => <ListItem key={item.key} title={item.reason} description={context(item)}>
+          <Row gap="xs" wrap>
+            <Badge tone={item.tone}>{item.kind === 'request' ? 'Needs you' : item.kind === 'parked' ? 'Parked' : 'Unattended'}</Badge>
+            {item.lane && item.lane !== '-' && <Text>{`Lane: ${item.lane}`}</Text>}
+            {!!item.pr && <Text>{`PR #${item.pr}`}</Text>}
+            {ageCell(item.firstSeenAt, now)}
+          </Row>
+        </ListItem>)}
+      </List>}
+    </Stack>}
+    {stalls.length > 0 && <Stack gap="xs">
+      <Heading level={2}>Stalls</Heading>
+      <List label="Stalls">{stalls.map(item => <ListItem key={item.key} title={item.reason} description={context(item)}>
+        <Badge tone={item.tone}>Stall</Badge>
+      </ListItem>)}</List>
+    </Stack>}
+    {sources.length > 0 && <Collapsible title={failing ? `Run-status sources (${failing} failing)` : 'Run-status sources'} defaultOpen={failing > 0}>
+      <Stack gap="sm">{sources.map(([key, source]) => <Stack key={key} gap="xs">
+        <Text>{[source.environment, source.workspace, source.path].filter(Boolean).join(' · ')}</Text>
+        <SourceFooter source={source} now={now} />
+      </Stack>)}</Stack>
+    </Collapsible>}
   </Stack>;
 }
 
@@ -175,6 +211,7 @@ export default function Panel() {
     {current === null ? (error === null && <Spinner label="Loading Loop board" />)
       : current.configError !== null ? <Callout tone="danger" title="Configuration error"><Text>{current.configError}</Text></Callout>
         : <Stack gap="md">
+          {(current.runStatus || current.needsYou?.length || current.stalls?.length) ? <RunAttention {...current} /> : null}
           <Agents agents={current.agents} now={current.now} />
           {current.loops && <Loops source={current.loops} now={current.now} />}
           {current.pulls && <Pulls source={current.pulls} total={current.pullsTotal} now={current.now} />}

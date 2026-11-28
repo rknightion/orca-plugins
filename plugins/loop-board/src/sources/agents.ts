@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import type { AgentRow, State, SubagentRow } from '../protocol.ts';
+import { parseWaiting } from '../time.ts';
 
 function object(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`${path}: expected object`);
@@ -45,13 +47,29 @@ function needsInput(value: State): boolean {
   return value === 'blocked' || value === 'waiting';
 }
 
-function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'environment' | 'workspace' | 'repo' | 'branch'>,
+function excerpt(value: string): string {
+  return [...value.slice(0, 400)].slice(0, 200).join('');
+}
+
+function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'environment' | 'workspace' | 'workspacePath' | 'repo' | 'branch'>,
   worktreeId: string, onUnknown: (name: string) => void): AgentRow {
   const agent = object(value, path);
   const key = `${workspace.environment}|${worktreeId}|${string(agent.paneKey, `${path}.paneKey`)}`;
   const agentState = state(agent.state, `${path}.state`, onUnknown);
   const mainState = agent.mainAgent == null ? null : object(agent.mainAgent, `${path}.mainAgent`).state;
   const rawMessage = optionalString(agent.lastAssistantMessage, `${path}.lastAssistantMessage`);
+  const conversationName = optionalString(agent.conversationName, `${path}.conversationName`);
+  // A loop title is a deliberate marker, not a word found in prose, nor a lane's title.
+  const marker = agent.parentPaneKey == null && conversationName !== null
+    ? /^(?:pi|claude) loop (run-\d{8}-\d+)$/.exec(conversationName) : null;
+  let loopRoot: AgentRow['loopRoot'];
+  if (marker && marker[0] === conversationName) {
+    const waiting = parseWaiting(rawMessage);
+    loopRoot = {
+      runId: marker[1], waiting: waiting && { ...waiting, what: excerpt(waiting.what) }, unchangedSince: null,
+      messageSignature: rawMessage === null ? null : createHash('sha256').update(rawMessage, 'utf16le').digest('hex'),
+    };
+  }
   const subagents: SubagentRow[] = agent.subagents == null ? [] : array(agent.subagents, `${path}.subagents`).map((value, index) => {
     const subpath = `${path}.subagents[${index}]`;
     const subagent = object(value, subpath);
@@ -64,12 +82,13 @@ function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'env
     };
   });
   return {
-    ...workspace, key, state: agentState, subagents,
+    ...workspace, workspaceId: worktreeId, key, state: agentState, subagents,
+    ...(loopRoot ? { loopRoot } : {}),
     agentType: optionalString(agent.agentType, `${path}.agentType`),
     mainState: mainState == null ? null : state(mainState, `${path}.mainAgent.state`),
     stateStartedAt: optionalTimestamp(agent.stateStartedAt, `${path}.stateStartedAt`),
-    conversationName: optionalString(agent.conversationName, `${path}.conversationName`),
-    message: rawMessage === null ? null : [...rawMessage.slice(0, 400)].slice(0, 200).join(''),
+    conversationName,
+    message: rawMessage === null ? null : excerpt(rawMessage),
     needsInput: needsInput(agentState) || subagents.some((row) => needsInput(row.state)),
     needsInputSince: null,
   };
@@ -86,8 +105,10 @@ export function parseWorktreePs(json: unknown, environment: string): AgentRow[] 
       const path = `$.result.worktrees[${index}]`;
       const worktree = object(value, path);
       const id = string(worktree.worktreeId, `${path}.worktreeId`);
+      const workspacePath = optionalString(worktree.path, `${path}.path`);
       const workspace = {
         environment, workspace: string(worktree.displayName, `${path}.displayName`),
+        ...(workspacePath === null ? {} : { workspacePath }),
         repo: optionalString(worktree.repo, `${path}.repo`),
         branch: optionalString(worktree.branch, `${path}.branch`),
       };

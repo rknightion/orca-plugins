@@ -5,12 +5,14 @@ import type { OrcaWorkerApi } from 'orca/worker';
 import { loadConfig, validateConfig } from './config.ts';
 import type { BoardConfig } from './config.ts';
 import { deriveStatus, trackNeedsInput } from './derive.ts';
-import type { AgentRow, BoardModel, LoopRow, PullRow, SourceState } from './protocol.ts';
+import type { AgentRow, BoardModel, CheckoutKey, LoopRow, PullRow, RunStatusRow, RunStatusSource, SourceState } from './protocol.ts';
+import { agentsPoll, checkoutKey, deriveRunAttention, freshAt, runStatusPoll, trackRootSilence, trackRunNeeds } from './run-attention.ts';
 import { run } from './runner.ts';
 import type { RunResult } from './runner.ts';
 import { agentStateWarning, parseWorktreePs } from './sources/agents.ts';
 import { parseLoops } from './sources/loops.ts';
 import { buildPullsArgv, classifyPull, parsePulls } from './sources/pulls.ts';
+import { buildRunStatusArgv, parseRunStatus } from './sources/run-status.ts';
 
 declare module 'orca' {
   interface PluginRequests {
@@ -34,7 +36,12 @@ function boundedTooltip(tooltip: string): string {
 
 type Payload<T> = { rows: T[]; total?: number; warning?: string };
 type Active = { start: () => boolean; timer: ReturnType<typeof setInterval> };
-type Source<T> = Active & { argv: string[]; value: SourceState<T>; total: number | null };
+type Source<T> = Active & { argv: string[] | { error: string }; value: SourceState<T>; total: number | null };
+type SourceOptions<T> = { retainRows?: boolean; settled?: (value: SourceState<T>) => void; errorDetail?: (result: RunResult) => string | undefined };
+type CheckoutSource = {
+  metadata: Pick<RunStatusSource, 'environment' | 'workspace' | 'path'>;
+  source: Source<RunStatusRow>;
+};
 
 function fileStamp(path: string): string | null {
   const expanded = path === '~' ? homedir() : path.startsWith('~/') ? join(homedir(), path.slice(2)) : path;
@@ -86,6 +93,8 @@ export default async function activate(orca: OrcaWorkerApi) {
   let agents = new Map<string, Source<AgentRow>>();
   let loops: Source<LoopRow> | null = null;
   let pulls: Source<PullRow> | null = null;
+  let checkouts = new Map<CheckoutKey, CheckoutSource>();
+  const needsSince = new Map<CheckoutKey, Map<string, number>>();
   const active = new Map<string, Active>();
   // Keep this across reloads: a replacement source cannot overlap its old process.
   const inFlight = new Set<string>();
@@ -102,7 +111,13 @@ export default async function activate(orca: OrcaWorkerApi) {
         rows: pulls.value.rows.map(row => ({ ...row, ...classifyPull(row, now, reviewWaitMinutes) })),
       } : null,
       pullsTotal: pulls?.total ?? null,
+      ...(config?.runStatus && Object.keys(config.runStatus).length > 0 ? {
+        runStatus: Object.fromEntries([...checkouts].map(([key, { metadata, source }]) => [key, { ...metadata, ...source.value }])),
+      } : {}),
     };
+    const { needsYou, stalls } = deriveRunAttention(body, needsSince, config ?? {}, now);
+    if (body.runStatus || needsYou.length) body.needsYou = needsYou;
+    if (body.runStatus || stalls.length) body.stalls = stalls;
     const status = deriveStatus(body, config, now);
     return { ...body, status: { ...status, tooltip: boundedTooltip(status.tooltip) } };
   }
@@ -119,36 +134,45 @@ export default async function activate(orca: OrcaWorkerApi) {
     return model;
   }
 
-  function source<T>(id: string, argv: string[], everyMs: number, timeoutMs: number,
-    parse: (json: unknown, previous: T[], now: number) => Payload<T> | { error: string },
-    previous: Source<T> | null = null): Source<T> {
+  function source<T>(id: string, argv: Source<T>['argv'], everyMs: number, timeoutMs: number,
+    parse: (json: unknown, previous: SourceState<T>, now: number) => Payload<T> | { error: string },
+    previous: Source<T> | null = null, options: SourceOptions<T> = {}): Source<T> {
     if (previous && JSON.stringify(argv) === JSON.stringify(previous.argv)) return previous;
     if (previous) clearInterval(previous.timer);
+    const retained = options.retainRows ? previous?.value : undefined;
+    const value: SourceState<T> = { status: retained?.status === 'failing' ? 'failing' : 'never',
+      rows: retained?.rows ?? [], lastOkAt: retained?.lastOkAt ?? null,
+      failingSince: retained?.failingSince ?? null, error: retained?.error ?? null, running: false };
+    if (!Array.isArray(argv)) {
+      value.status = 'failing';
+      value.error = argv.error;
+      value.failingSince ??= Date.now();
+    }
     const current: Source<T> = {
-      argv, total: null,
-      value: { status: 'never', rows: [], lastOkAt: null, failingSince: null, error: null, running: false },
+      argv, total: null, value,
       timer: setInterval(() => current.start(), everyMs),
       start() {
-        if (stopped || active.get(id) !== current || inFlight.has(id)) return false;
+        if (!Array.isArray(argv) || stopped || active.get(id) !== current || inFlight.has(id)) return false;
         inFlight.add(id);
         current.value = { ...current.value, running: true };
-        void poll();
+        void poll(argv);
         return true;
       },
     };
     active.set(id, current);
-    async function poll() {
+    async function poll(args: string[]) {
       try {
-        const result = await run(argv, { timeoutMs });
+        const result = await run(args, { timeoutMs });
         const now = Date.now();
         let error = commandError(result);
+        if (error !== null) error = options.errorDetail?.(result) ?? error;
         let payload: Payload<T> | undefined;
         if (error === null) {
           let json: unknown;
           try { json = JSON.parse(result.stdout); }
           catch { error = 'output not understood: invalid JSON'; }
           if (error === null) {
-            const parsed = parse(json, current.value.rows, now);
+            const parsed = parse(json, current.value, now);
             if ('error' in parsed) error = `output not understood: ${parsed.error}`;
             else payload = parsed;
           }
@@ -161,8 +185,12 @@ export default async function activate(orca: OrcaWorkerApi) {
         } else {
           current.value = { ...current.value, status: 'failing', error, failingSince: current.value.failingSince ?? now, running: false };
         }
-        orca.log(`source ${id.replace(/[\r\n]/g, ' ')}: ${current.value.status} ${current.value.rows.length} rows ${Math.round(result.durationMs)}ms`);
-        if (active.get(id) === current) publish();
+        const label = id.startsWith('run-status/') ? 'run-status' : id.replace(/[\r\n]/g, ' ');
+        orca.log(`source ${label}: ${current.value.status} ${current.value.rows.length} rows ${Math.round(result.durationMs)}ms`);
+        if (active.get(id) === current) {
+          options.settled?.(current.value);
+          publish();
+        }
       } finally {
         inFlight.delete(id);
         // A reload can replace the definition while its old command is still exiting.
@@ -179,6 +207,49 @@ export default async function activate(orca: OrcaWorkerApi) {
     active.delete(id);
   }
 
+  function reconcileRunStatus() {
+    const updated = new Map<CheckoutKey, CheckoutSource>();
+    const toStart: Source<RunStatusRow>[] = [];
+    const prefixes = config?.runStatus;
+    const now = Date.now();
+    if (prefixes) for (const [environment, agentSource] of agents) {
+      if (!Object.hasOwn(prefixes, environment)) continue;
+      const fresh = freshAt(agentSource.value, now, agentsPoll) !== null;
+      for (const agent of agentSource.value.rows) {
+        if (!agent.loopRoot) continue;
+        const key = checkoutKey(agent);
+        const previous = checkouts.get(key);
+        if (updated.has(key) || (!fresh && !previous)) continue;
+        const path = agent.workspacePath ?? null;
+        const argv = buildRunStatusArgv(prefixes[environment], path);
+        const current = source<RunStatusRow>(`run-status/${key}`, argv, runStatusPoll.everyMs, runStatusPoll.timeoutMs,
+          json => {
+            const row = parseRunStatus(json);
+            return 'error' in row ? row : { rows: [row] };
+          }, previous?.source, {
+            retainRows: true,
+            settled(value) {
+              if (value.status !== 'ok' || value.lastOkAt === null) return;
+              needsSince.set(key, trackRunNeeds(needsSince.get(key) ?? new Map(), key, value.rows[0], value.lastOkAt));
+            },
+            errorDetail(result) {
+              if (result.exitCode !== 2 || result.timedOut || result.truncated || result.spawnError !== null) return;
+              const reason = result.stderr.trim().split(/\r?\n/, 1)[0].replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 400);
+              return reason || undefined;
+            },
+          });
+        updated.set(key, { metadata: { environment, path, workspace: agent.workspace }, source: current });
+        if (current !== previous?.source) toStart.push(current);
+      }
+    }
+    for (const key of checkouts.keys()) if (!updated.has(key)) {
+      remove(`run-status/${key}`);
+      needsSince.delete(key);
+    }
+    checkouts = updated;
+    for (const current of toStart) current.start();
+  }
+
   function apply(next: BoardConfig | null, error: string | null) {
     // Unchanged source definitions keep their results and cadence.
     const before = new Set(active.values());
@@ -188,14 +259,17 @@ export default async function activate(orca: OrcaWorkerApi) {
     if (next) {
       for (const name of new Set(next.environments)) {
         updated.set(name, source(`agents/${name}`, [next.orcaCli, 'worktree', 'ps', '--environment', name, '--json'],
-          20_000, 15_000, (json, prior, now) => {
+          agentsPoll.everyMs, agentsPoll.timeoutMs, (json, prior, now) => {
             const parsed = parseWorktreePs(json, name);
-            return Array.isArray(parsed) ? { rows: trackNeedsInput(prior, parsed, now), warning: agentStateWarning(parsed) } : parsed;
-          }, agents.get(name)));
+            if (!Array.isArray(parsed)) return parsed;
+            const rows = trackRootSilence(prior.rows, parsed, prior.status === 'ok' ? prior.lastOkAt : null, now);
+            return { rows: trackNeedsInput(prior.rows, rows, now), warning: agentStateWarning(parsed) };
+          }, agents.get(name), { settled: value => { if (value.status === 'ok') reconcileRunStatus(); } }));
       }
     }
     for (const name of agents.keys()) if (!updated.has(name)) remove(`agents/${name}`);
     agents = updated;
+    reconcileRunStatus();
     if (!next?.agentHistoryCli) {
       remove('loops');
       loops = null;

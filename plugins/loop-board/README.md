@@ -1,6 +1,6 @@
 # Loop board
 
-Loop board is an Orca desktop plugin. Its status item shows working agents, agents or lanes that need input, and pull requests that need attention. Click it to open the board. The board also shows recent loop runs and keeps the last good rows when a source fails.
+Loop board is an Orca desktop plugin. Its status item shows working agents, agents or lanes that need input, pull requests that need attention, and stalled loop roots. Click it to open the board. When configured, the board also shows items a loop needs you to act on. It keeps the last good rows when a source fails.
 
 ## Configuration
 
@@ -15,7 +15,22 @@ Copy the [example](example.json) to `~/.config/orca-plugins/loop-board.json`, or
 | `owners` | GitHub users or organisations whose repositories count. An empty list applies no owner filter. |
 | `reviewWaitMinutes` | Age of passing checks after which a PR without a review on its current head needs attention. Default 20, range 1 to 1440. |
 | `blockedAfterSeconds` | Time from the first sighting of an agent or lane needing input until the board goes red. Default 60, range 10 to 3600. |
+| `runStatus` | Optional map of environment names to non-empty command argv prefixes. Omit an environment to disable this source there. |
+| `needsYouRedMinutes` | Needs-you items turn red when older than this many minutes, measured from their first successful poll. Default 30, range 1 to 1440. |
+| `wakeGraceMinutes` | Grace period after a root's reported wake deadline. Default 10, range 0 to 1440. |
+| `noMergeWarnHours` | An open run with no merge for longer than this many hours gets an amber warning. At 3 hours it goes red. Default 2.5, range 0.01 to 3. |
+| `silentMinutes` | Minutes of unchanged observations of a working root before an amber warning. Default 45, range 1 to 1440. |
 
 Agents poll every 20 seconds, loop runs every 2 minutes, and pull requests every 3 minutes. **Refresh now** starts each configured source that is not already running. The worker checks for configuration changes each minute and stops polling if the file is missing or invalid.
 
-The worker runs the configured executables without a shell. Configure only executables you trust. Orca's approval covers the trusted worker and access to its own settings. Rows and agent messages are held in memory only. The plugin does not send notifications or change pull requests; pressing a GitHub pull request row opens it in the browser.
+## Run status and stalls
+
+The optional `runStatus` command is a read-only executable you supply. It must print run-status v1 JSON, with `run: null` if there is no run, or exit 2 with a short reason on stderr if it fails. The worker appends the absolute workspace path to the configured argv prefix. Each checkout starts polling as soon as an agent poll discovers a loop root, then every 60 seconds with a 20-second timeout. A checkout's polls do not overlap.
+
+For example, a local prefix is `["run-status", "--json"]`. For a remote environment, the prefix can be `["ssh", "-o", "BatchMode=yes", "example.invalid", "run-status", "--json"]`. The worker does not use a local shell. If the executable is named `ssh`, it quotes the appended path for a POSIX login shell when needed and refuses control characters. Any other remote transport wrapper must pass the path safely itself. Configure only executables and arguments you trust.
+
+The board recognises a top-level agent titled exactly `pi loop run-YYYYMMDD-n` or `claude loop run-YYYYMMDD-n`. The run id in that title must match the checkout's status for needs-you, no-merge and silent-root items. The Needs you section lists requests, parked items and unattended runs with open requests. Closed runs do not add active items.
+
+Missed wake needs only the agents source. The root's last nonblank message line must be `WAITING: <what> until <time>`. Use `YYYY-MM-DDTHH:MM`, optionally with seconds (and fractional seconds) and `Z` or a numeric offset. A missing offset means UTC. The root must have entered its state before the deadline, and the grace period must have passed. Stall checks use fresh successful observations, not just time passing on an old snapshot. A silent root must still be working with the same state start time and message.
+
+Orca's approval covers the trusted worker and access to its own settings. Rows and agent messages are held in memory only. The plugin does not send notifications or change pull requests; pressing a GitHub pull request row opens it in the browser.
