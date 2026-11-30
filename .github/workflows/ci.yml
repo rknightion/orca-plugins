@@ -15,7 +15,7 @@ concurrency:
 jobs:
   test:
     name: pure tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -37,7 +37,7 @@ jobs:
 
   test-kit:
     name: Orca kit tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -111,7 +111,7 @@ jobs:
 
   typecheck:
     name: Orca type check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -160,7 +160,7 @@ jobs:
 
   leak:
     name: leak
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -196,7 +196,7 @@ jobs:
     name: ci-success
     if: ${{ always() }}
     needs: [test, test-kit, typecheck, leak, zizmor]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
     steps:
