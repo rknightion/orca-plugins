@@ -22,6 +22,18 @@ Public pull requests use `Task: none, <reason>` and never include a private issu
   per-machine configuration outside this repository. The same rules apply to commit
   metadata, pull requests and issues.
 
+## Python tooling exception
+
+The only Python files are the shared copies of `bin/leak-scan`, `bin/leak-terms-hash` and
+`bin/test_leak_scan.py`. There is no repository-owned Python to put under a uv lock or to
+check with Ruff and ty. Keep the shared files and hooks unchanged here, and keep the
+scanner tests and scans in `just leak` and CI.
+
+The shared hooks prefer Python 3.15 and keep their upstream fallback for hosts without it.
+They invoke the interpreter directly. Do not change them to `uv run`, which can select the
+project in the hook's working directory. Revisit this exception when the shared hooks
+require Python 3.15 or this repository adds its own Python utility.
+
 ## Testing
 
 Pure tests belong in `plugins/<id>/tests/pure/` and run with `just test`. Orca kit tests
