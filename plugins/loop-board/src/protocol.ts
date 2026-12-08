@@ -3,10 +3,10 @@ import type { DefaultBranchRow } from './sources/default-branches.ts';
 import type { RateLimitRow } from './sources/rate-limits.ts';
 
 export type AgentKey = string;
-export type SubagentKey = string;
+type SubagentKey = string;
 export type CheckoutKey = string;
 
-export type LoopRoot = {
+type LoopRoot = {
   runId: string;
   waiting: { what: string; deadline: number } | null; // Epoch milliseconds.
   messageSignature: string | null; // Full message fingerprint, not display text.

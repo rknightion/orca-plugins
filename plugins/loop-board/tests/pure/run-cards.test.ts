@@ -24,20 +24,22 @@ function state<T>(rows: T[]): SourceState<T> {
   return { rows, status: 'ok', lastOkAt: now, failingSince: null, error: null, running: false };
 }
 function status(run: RunStatusRow['run'], root = agent, slug = repo): RunStatusSource {
-  return { ...state<RunStatusRow>([{ version: 1, checkout: root.workspacePath!, repo: slug, run }]),
-    environment: root.environment, workspace: root.workspace, path: root.workspacePath! };
+  const path = root.workspacePath ?? '';
+  return { ...state<RunStatusRow>([{ version: 1, checkout: path, repo: slug, run }]),
+    environment: root.environment, workspace: root.workspace, path };
 }
 
 test('cards require the exact root/run and attach only its repository pulls and workspace cost', () => {
   const pull: PullRow = { number: 3, title: 'Map the coast', url: 'https://github.com/example/atlas/pull/3',
     repo, isDraft: false, autoMerge: false, headOid: 'abcd', cls: 'ready', overdue: false, greenForMinutes: 5 };
   const other: AgentRow = { ...agent, workspacePath: '/example/islands', key: 'example|tree-b|pane-a' };
-  const model = { agents: { example: state([agent, other, { ...agent, key: 'other-pane', loopRoot: undefined }]) },
+  const { loopRoot: _, ...otherPane } = agent;
+  const model = { agents: { example: state([agent, other, { ...otherPane, key: 'other-pane' }]) },
     runStatus: { [checkoutKey(agent)]: status(row), [checkoutKey(other)]: status({ ...row, id: 'run-20300102-2' }, other) },
     pulls: state([pull, { ...pull, number: 4, repo: 'example/islands' }]) };
   const cards = runningLoopCards(model, [
     { cwd: '/example/islands', pricedCostUsd: 9, lastEventAt: now },
-    { cwd: agent.workspacePath!, pricedCostUsd: 0, lastEventAt: now },
+    { cwd: agent.workspacePath ?? '', pricedCostUsd: 0, lastEventAt: now },
   ]);
   assert.deepEqual(cards.map(c => [c.agent.key, c.repo, c.pulls.map(p => p.number), c.pricedCostUsd]),
     [[agent.key, repo, [3], 0]]);
@@ -55,8 +57,10 @@ test('a recorded closeout stays after its source disappears and dismisses only t
     [otherKey]: status({ ...row, closed: true, closeout }, other, 'example/islands') }, [], now);
   const shown = cards.rows();
   assert.deepEqual(shown.map(c => c.repo), [repo, 'example/islands']);
-  assert.deepEqual(shown[0].closeout, closeout);
-  cards.dismiss(shown[0].key);
+  const firstShown = shown[0];
+  assert.ok(firstShown);
+  assert.deepEqual(firstShown.closeout, closeout);
+  cards.dismiss(firstShown.key);
   cards.observe({ [firstKey]: status({ ...row, startedAt, closed: true, closeout }) }, [], now + 20 * hour);
   assert.deepEqual(cards.rows().map(c => c.repo), ['example/islands']);
 });

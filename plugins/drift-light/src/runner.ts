@@ -53,7 +53,9 @@ export function run(argv: string[], { timeoutMs = 30_000, maxBytes = 1024 * 1024
 
     try {
       const grouped = process.platform !== 'win32';
-      const child = spawn(argv[0], argv.slice(1), { shell: false, detached: grouped, stdio: ['ignore', 'pipe', 'pipe'] });
+      const [command, ...args] = argv;
+      if (command === undefined) throw new TypeError('missing executable');
+      const child = spawn(command, args, { shell: false, detached: grouped, stdio: ['ignore', 'pipe', 'pipe'] });
       const signalGroup = (signal: NodeJS.Signals | 0): boolean => {
         if (!grouped) return signal !== 0 && child.kill(signal);
         if (child.pid === undefined) return false;
@@ -99,8 +101,10 @@ export function createLimiter(limit: number) {
   const queue: Array<{ ready: () => boolean; start: () => Promise<void> }> = [];
   function drain() {
     while (active < limit && queue[0]?.ready()) {
+      const job = queue.shift();
+      if (!job) break;
       active++;
-      void queue.shift()!.start().finally(() => { active--; drain(); });
+      void job.start().finally(() => { active--; drain(); });
     }
   }
   return {

@@ -2,10 +2,14 @@
   "name": "orca-plugins",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@electron/asar": "4.3.4",
     "@types/node": "26.6.11",
+    "knip": "6.54.0",
     "typescript": "7.0.2"
   }
 }

@@ -44,7 +44,8 @@ if (args[0] === 'api' && args[3]?.includes('defaultBranchRef')) {
     agents: [{ paneKey: 'pane', conversationName: `pi loop ${id}`, state: 'working' }], })) } });
   const writeRuns = (closed: boolean) => {
     for (const path of paths) {
-      const name = path.split('/').at(-1)!;
+      const name = path.split('/').at(-1);
+      assert.ok(name);
       set(name, { version: 1, checkout: path, repo: `example/${name}`, run: { id, dir: `${path}/codex/${id}`,
         protocol: 'v5', startedAt: new Date().toISOString(), unattended: false, closed, needsYou: [], needsYouAt: null,
         parked: [], closeout: null, lastMergedAt: null } });
@@ -77,7 +78,7 @@ if (args[0] === 'api' && args[3]?.includes('defaultBranchRef')) {
     assert.deepEqual(readCalls().at(-1), ['map', 'park']);
     assert.equal(live.rateLimits?.warnPercent, 70);
     assert.equal(live.rateLimits?.loopRunning, true);
-    assert.equal(live.rateLimits?.rows[0].usedPercent, 75);
+    assert.equal(live.rateLimits?.rows[0]?.usedPercent, 75);
     assert.equal(live.status.tone, 'danger');
     assert.match(live.status.tooltip, /main red: example\/map/);
     assert.doesNotMatch(live.status.tooltip, /main red: example\/park/);

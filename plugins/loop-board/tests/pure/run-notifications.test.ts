@@ -27,7 +27,8 @@ test('seeds each checkout, including a null first run, and dedupes text for each
   assert.deepEqual(observe('two', update, true, both), [needs, needs, needs]);
   assert.deepEqual(observe('one', initial, true, both), []);
   assert.deepEqual(observe('one', update, true, both), []);
-  assert.deepEqual(observe('one', open({ id: nextId, needsYou: update.run!.needsYou }), true, both), [needs]);
+  assert.ok(update.run);
+  assert.deepEqual(observe('one', open({ id: nextId, needsYou: update.run.needsYou }), true, both), [needs]);
 });
 
 test('requires previously observed open for a close and reports counts only, once per checkout and run', () => {

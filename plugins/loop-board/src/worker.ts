@@ -279,7 +279,8 @@ export default async function activate(orca: OrcaWorkerApi) {
     const prefixes = config?.runStatus;
     const now = Date.now();
     if (prefixes) for (const [environment, agentSource] of agents) {
-      if (!Object.hasOwn(prefixes, environment)) continue;
+      const prefix = prefixes[environment];
+      if (!Object.hasOwn(prefixes, environment) || !prefix) continue;
       const fresh = freshAt(agentSource.value, now, agentsPoll) !== null;
       for (const agent of agentSource.value.rows) {
         if (!agent.loopRoot) continue;
@@ -287,7 +288,7 @@ export default async function activate(orca: OrcaWorkerApi) {
         const previous = checkouts.get(key);
         if (updated.has(key) || (!fresh && !previous)) continue;
         const path = agent.workspacePath ?? null;
-        const argv = buildRunStatusArgv(prefixes[environment], path);
+        const argv = buildRunStatusArgv(prefix, path);
         const current = source<RunStatusRow>(`run-status/${key}`, argv, runStatusPoll.everyMs, runStatusPoll.timeoutMs,
           json => {
             const row = parseRunStatus(json);
@@ -297,6 +298,7 @@ export default async function activate(orca: OrcaWorkerApi) {
             settled(value) {
               if (value.status !== 'ok' || value.lastOkAt === null || !config) return;
               const row = value.rows[0];
+              if (!row) return;
               needsSince.set(key, trackRunNeeds(needsSince.get(key) ?? new Map(), key, row, value.lastOkAt));
               // Needs alerts use the board's checkout/run match. The observation still
               // records non-displayed items, so a later agent transition cannot replay them.
@@ -309,7 +311,12 @@ export default async function activate(orca: OrcaWorkerApi) {
             },
             errorDetail(result) {
               if (result.exitCode !== 2 || result.timedOut || result.truncated || result.spawnError !== null) return;
-              const reason = result.stderr.trim().split(/\r?\n/, 1)[0].replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 400);
+              const line = (result.stderr.trim().split(/\r?\n/, 1)[0] ?? '').slice(0, 400);
+              let reason = '';
+              for (let i = 0; i < line.length; i++) {
+                const code = line.charCodeAt(i);
+                reason += code <= 0x1f || code === 0x7f ? ' ' : line[i];
+              }
               return reason || undefined;
             },
           });
@@ -338,7 +345,10 @@ export default async function activate(orca: OrcaWorkerApi) {
             const parsed = parseWorktreePs(json, name);
             if (!Array.isArray(parsed)) return parsed;
             const rows = trackRootSilence(prior.rows, parsed, prior.status === 'ok' ? prior.lastOkAt : null, now);
-            return { rows: trackNeedsInput(prior.rows, rows, now), warning: agentStateWarning(parsed) };
+            const warning = agentStateWarning(parsed);
+            return warning === undefined
+              ? { rows: trackNeedsInput(prior.rows, rows, now) }
+              : { rows: trackNeedsInput(prior.rows, rows, now), warning };
           }, agents.get(name), { settled: value => { if (value.status === 'ok') reconcileRunStatus(); } }));
       }
     }

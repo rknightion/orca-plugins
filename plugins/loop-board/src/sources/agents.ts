@@ -67,7 +67,7 @@ function parseAgent(value: unknown, path: string, workspace: Pick<AgentRow, 'env
   const marker = agent.parentPaneKey == null && conversationName !== null
     ? /^(?:pi|claude) loop (run-\d{8}-\d+)$/.exec(conversationName) : null;
   let loopRoot: AgentRow['loopRoot'];
-  if (marker && marker[0] === conversationName) {
+  if (marker && marker[0] === conversationName && marker[1] !== undefined) {
     const waiting = parseWaiting(rawMessage);
     loopRoot = {
       runId: marker[1], waiting: waiting && { ...waiting, what: excerpt(waiting.what) }, unchangedSince: null,

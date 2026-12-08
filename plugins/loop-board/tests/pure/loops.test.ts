@@ -10,8 +10,8 @@ test('sorts running before recent runs and newest launch first, filtering by fin
   const rows = parseLoops(good(), now);
   assert.ok(Array.isArray(rows));
   assert.deepEqual(rows.map((row) => row.id), [4, 3, 5, 1]);
-  assert.equal(rows[0].launchedAt, Date.parse('2025-01-01T19:00:00Z'));
-  assert.equal(rows[2].wallSeconds, 50.5);
+  assert.equal(rows[0]?.launchedAt, Date.parse('2025-01-01T19:00:00Z'));
+  assert.equal(rows[2]?.wallSeconds, 50.5);
   assert.deepEqual(rows[3], {
     id: 1, status: 'finished', repo: 'example/atlas', launchedAt: Date.parse('2025-01-01T11:00:00Z'),
     wallSeconds: 3600, lanes: 3, commits: 2, toolErrors: 1,

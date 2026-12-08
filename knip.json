@@ -1,0 +1,23 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "plugins/*/src/worker.ts",
+    "plugins/*/src/panel.tsx",
+    "plugins/*/src/panel.check.ts",
+    "plugins/*/tests/**/*.test.{ts,tsx}",
+    "scripts/*.mjs"
+  ],
+  "project": [
+    "plugins/*/src/**/*.{ts,tsx}",
+    "plugins/*/tests/**/*.{ts,tsx}",
+    "scripts/*.mjs"
+  ],
+  "ignoreDependencies": [
+    "^orca(/.*)?$",
+    "@biomejs/biome"
+  ],
+  "ignoreUnresolved": [
+    "^tap$"
+  ],
+  "treatConfigHintsAsErrors": true
+}

@@ -36,7 +36,9 @@ test('parsePulls preserves the total and only exposes panel fields', () => {
     cls: 'awaiting-review', overdue: false, greenForMinutes: null,
   });
   assert.equal(parsed.rows[4]?.isDraft, true);
-  assert.deepEqual(Reflect.ownKeys(parsed.rows[2]!).sort(), Object.keys(parsed.rows[2]!).sort());
+  const third = parsed.rows[2];
+  assert.ok(third);
+  assert.deepEqual(Reflect.ownKeys(third).sort(), Object.keys(third).sort());
   assert.doesNotMatch(JSON.stringify(parsed), /statusCheckRollup|reviews|old-13|greenAt/);
 });
 

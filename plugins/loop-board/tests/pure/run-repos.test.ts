@@ -16,7 +16,7 @@ function source<T>(rows: T[]): SourceState<T> {
   return { rows, status: 'ok', running: false, error: null, lastOkAt: now, failingSince: null };
 }
 function status(row: AgentRow, repo: string | null, run?: Partial<NonNullable<RunStatusRow['run']>>): RunStatusSource {
-  const path = row.workspacePath!;
+  const path = row.workspacePath ?? '';
   return { ...source<RunStatusRow>([{ version: 1, checkout: path, repo, run: {
     id, dir: path, protocol: 'v5', startedAt: now, closed: false, unattended: false, needsYou: [],
     needsYouAt: null, parked: [], closeout: null, lastMergedAt: null, ...run,
@@ -24,7 +24,10 @@ function status(row: AgentRow, repo: string | null, run?: Partial<NonNullable<Ru
 }
 
 test('selects only fresh matching open runs and deduplicates GitHub repos', () => {
-  const [a, b, c, d, e, f] = ['one', 'two', 'closed', 'stale', 'mismatch', 'not-github'].map(path => agent('/example/' + path));
+  const [a, b, c, d, e, f] = [
+    agent('/example/one'), agent('/example/two'), agent('/example/closed'),
+    agent('/example/stale'), agent('/example/mismatch'), agent('/example/not-github'),
+  ];
   const runStatus = {
     [checkoutKey(a)]: status(a, 'sample/atlas'), [checkoutKey(b)]: status(b, 'Sample/Atlas'),
     [checkoutKey(c)]: status(c, 'sample/closed', { closed: true }),

@@ -17,6 +17,7 @@ const row: RateLimitRow = {
 test('builds a fixed query selecting the newest sample per limit window with a stable tie-break', () => {
   const [cli, format, json, sql, query, ...rest] = buildRateLimitsArgv('/example/reader');
   assert.deepEqual([cli, format, json, sql, ...rest], ['/example/reader', '--format', 'json', 'sql']);
+  assert.ok(query !== undefined);
   assert.match(query, /SELECT DISTINCT ON \(agent, limit_id, window_kind\)\s+agent, limit_id, window_kind, used_percent, resets_at, plan_type, window_minutes, ts\s+FROM ah\.rate_limit_sample\s+WHERE ts >= now\(\) - interval '6 hours'\s+ORDER BY agent, limit_id, window_kind, ts DESC, id DESC/i);
   assert.equal(buildRateLimitsArgv('other-reader')[4], query);
 });

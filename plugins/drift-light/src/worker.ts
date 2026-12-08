@@ -41,7 +41,7 @@ function statusBarTooltip(tooltip: string) {
   const limit = 256; // Orca's statusBar.update schema limit (UTF-16 code units).
   if (tooltip.length <= limit) return tooltip;
   const lines = tooltip.split('\n');
-  const time = lines.pop()!;
+  const time = lines.pop() ?? '';
   let budget = limit - time.length - lines.length;
   function shorten(line: string, max: number) {
     return line.length <= max ? line : `${line.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;

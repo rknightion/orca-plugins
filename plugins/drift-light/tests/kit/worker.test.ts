@@ -13,6 +13,14 @@ import * as worker from '../../src/worker.ts';
 const ackKey = 'drift.acknowledgements';
 const historyKey = 'drift.history';
 
+type TestCheck = { id: string; label: string; argv: string[]; everyMinutes?: number };
+
+function checkAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  assert.ok(item !== undefined);
+  return item;
+}
+
 async function fixture(t: TestContext, options: MockHostOptions = {}, beforeAckWrite?: () => Promise<void>) {
   const dir = mkdtempSync('/tmp/drift-worker-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -31,10 +39,10 @@ async function fixture(t: TestContext, options: MockHostOptions = {}, beforeAckW
   }
   const drift = script('drift', whenChanged('printf "something else\\n"; exit 1') + 'printf "out of date\\n"; exit 1');
   const owns = script('ok', 'printf "current\\n"');
-  const checks = [
+  const checks: TestCheck[] = [
     { id: 'files', label: 'Files', argv: [owns], everyMinutes: 5 },
     { id: 'pins', label: 'Pins', argv: [drift] },
-    { id: 'health', label: 'Health', argv: [script('error', whenChanged('exit 0') + 'printf "unavailable\\n" >&2; exit 2')] },
+    { id: 'health', label: 'Health', argv: [script('error', `${whenChanged('exit 0')}printf "unavailable\\n" >&2; exit 2`)] },
   ];
   const cli = script('orca', `
 case "$1 $2 $3" in
@@ -91,12 +99,13 @@ test('restores matching failures on restart, then forgets changed and clean resu
   await f.tick(30_000);
   const original = await f.settled('initial checks');
   const [ok, drift, error] = original.checks;
+  assert.ok(ok && drift && error);
   assert.equal((await f.acknowledge(ok)).status.text, 'drift 1 ?1');
   await f.acknowledge(error);
   const green = await f.acknowledge(drift);
   assert.equal(green.status.text, 'drift ok');
-  assert.equal(green.checks[1].result, 'drift');
-  assert.equal(green.checks[1].acknowledged, true);
+  assert.equal(checkAt(green.checks, 1).result, 'drift');
+  assert.equal(checkAt(green.checks, 1).acknowledged, true);
   assert.deepEqual(f.host.data().storage[ackKey], [
     { id: error.id, fingerprint: error.fingerprint, at: green.now },
     { id: drift.id, fingerprint: drift.fingerprint, at: green.now },
@@ -111,16 +120,16 @@ test('restores matching failures on restart, then forgets changed and clean resu
   await f.tick(30_000);
   const restored = await f.settled('checks after restart');
   assert.equal(restored.status.tone, 'success');
-  assert.equal(restored.checks[1].acknowledged, true);
-  assert.equal(restored.checks[2].acknowledged, true);
+  assert.equal(checkAt(restored.checks, 1).acknowledged, true);
+  assert.equal(checkAt(restored.checks, 2).acknowledged, true);
 
   f.changeResults();
   await f.mounted.request('drift.run', {});
   const changed = await f.settled('checks after changing outcomes');
   assert.equal(changed.status.text, 'drift 1');
-  assert.equal(changed.checks[1].outputTail, 'something else');
-  assert.notEqual(changed.checks[1].fingerprint, drift.fingerprint);
-  assert.equal(changed.checks[2].result, 'ok');
+  assert.equal(checkAt(changed.checks, 1).outputTail, 'something else');
+  assert.notEqual(checkAt(changed.checks, 1).fingerprint, drift.fingerprint);
+  assert.equal(checkAt(changed.checks, 2).result, 'ok');
   assert.ok(changed.checks.every(row => !row.acknowledged));
   assert.equal((await f.acknowledge(drift)).status.text, 'drift 1'); // Stale panel action.
   await f.restart(); // Also waits for the automatic clears to reach storage.
@@ -131,19 +140,19 @@ test('keeps an acknowledgement through an unchanged reload, but not a replacemen
   const f = await fixture(t);
   await f.tick(30_000);
   const original = await f.settled();
-  await f.acknowledge(original.checks[1]);
+  await f.acknowledge(checkAt(original.checks, 1));
   f.configure(f.checks, 1);
   await f.tick(30_000);
-  assert.equal((await f.state()).checks[1].acknowledged, true);
+  assert.equal(checkAt((await f.state()).checks, 1).acknowledged, true);
 
   const running = await f.mounted.request('drift.run', { id: 'pins' }) as DriftModel;
-  assert.equal(running.checks[1].running, true);
-  assert.equal(running.checks[1].acknowledged, true);
-  f.configure([{ ...f.checks[1], label: 'New pins' }]);
+  assert.equal(checkAt(running.checks, 1).running, true);
+  assert.equal(checkAt(running.checks, 1).acknowledged, true);
+  f.configure([{ ...checkAt(f.checks, 1), label: 'New pins' }]);
   await f.tick(60_000);
   const replacement = await f.settled();
-  assert.equal(replacement.checks[0].label, 'New pins');
-  assert.equal(replacement.checks[0].fingerprint, original.checks[1].fingerprint);
+  assert.equal(checkAt(replacement.checks, 0).label, 'New pins');
+  assert.equal(checkAt(replacement.checks, 0).fingerprint, checkAt(original.checks, 1).fingerprint);
   assert.equal(replacement.status.text, 'drift 1');
   await f.restart();
   assert.deepEqual(f.host.data().storage[ackKey], []);
@@ -155,7 +164,7 @@ test('serialises writes and restores after an in-flight write on worker handoff'
   let writes = 0;
   const f = await fixture(t, {}, async () => { if (++writes === 1) await delayed; });
   await f.tick(30_000);
-  const row = (await f.settled()).checks[1];
+  const row = checkAt((await f.settled()).checks, 1);
   const ack = f.acknowledge(row);
   try {
     await setImmediate();
@@ -171,7 +180,7 @@ test('serialises writes and restores after an in-flight write on worker handoff'
     assert.equal(writes, 2);
     assert.deepEqual(f.host.data().storage[ackKey], []);
     await f.tick(30_000);
-    assert.equal((await f.settled()).checks[1].acknowledged, undefined);
+    assert.equal(checkAt((await f.settled()).checks, 1).acknowledged, undefined);
   } finally {
     release();
     await ack.catch(() => {});
@@ -189,10 +198,10 @@ test('ignores malformed storage and runs normally after storage errors', { timeo
     if (key === ackKey) throw hostError('action_failed');
     return { ok: true };
   });
-  assert.equal((await f.acknowledge(original.checks[2])).status.text, 'drift 1');
+  assert.equal((await f.acknowledge(checkAt(original.checks, 2))).status.text, 'drift 1');
   assert.ok(f.mounted.logs.includes('could not save drift acknowledgements'));
   f.host.respond('storage.set', { ok: true });
-  await f.acknowledge(original.checks[1]);
+  await f.acknowledge(checkAt(original.checks, 1));
   assert.equal(f.host.callsOf('storage.set').filter(call =>
     call !== null && typeof call === 'object' && 'key' in call && call.key === ackKey).length, 2);
   f.host.respond('storage.get', ({ key }: { key: string }) => {
@@ -229,10 +238,10 @@ test('starts at 30 seconds, runs in order, and reports all three results', { tim
 
 test('long check output still updates the status item without losing the labels or time', { timeout: 3000 }, async t => {
   const f = await fixture(t);
-  writeFileSync(f.checks[2].argv[0], `#!/bin/sh\nprintf '%s\\n' '${'x'.repeat(350)}' >&2\nexit 2\n`);
+  writeFileSync(checkAt(checkAt(f.checks, 2).argv, 0), `#!/bin/sh\nprintf '%s\\n' '${'x'.repeat(350)}' >&2\nexit 2\n`);
   await f.tick(30_000);
   const model = await f.settled();
-  assert.match(model.checks[2].outputTail, /x{350}/);
+  assert.match(checkAt(model.checks, 2).outputTail, /x{350}/);
   const status = f.host.callsOf('statusBar.update').at(-1) as DriftModel['status'];
   assert.equal(status.text, 'drift 1 ?1');
   assert.ok(status.tooltip.length <= 256);
@@ -243,8 +252,8 @@ test('long check output still updates the status item without losing the labels 
 test('manual requests deduplicate running and queued work and return before completion', { timeout: 3000 }, async t => {
   const f = await fixture(t);
   const initial = await f.mounted.request('drift.run', { id: 'pins' }) as DriftModel;
-  assert.equal(initial.checks[1].running, true);
-  assert.equal(initial.checks[1].lastRunAt, null);
+  assert.equal(checkAt(initial.checks, 1).running, true);
+  assert.equal(checkAt(initial.checks, 1).lastRunAt, null);
   await f.mounted.request('drift.run', { id: 'pins' });
   assert.equal(await f.mounted.command('drift.runAll'), 'started 2 checks');
   assert.equal(await f.mounted.command('drift.runAll'), 'started 0 checks');
@@ -256,19 +265,19 @@ test('reload replaces only changed checks and keeps the original interval for un
   const f = await fixture(t);
   await f.tick(30_000);
   const initial = await f.settled();
-  f.configure([f.checks[0], { ...f.checks[1], label: 'Updated pins' }, f.checks[2]]);
+  f.configure([checkAt(f.checks, 0), { ...checkAt(f.checks, 1), label: 'Updated pins' }, checkAt(f.checks, 2)]);
   await f.tick(30_000);
   const reloaded = await f.settled();
   assert.deepEqual(reloaded.checks[0], initial.checks[0]);
   assert.deepEqual(reloaded.checks[2], initial.checks[2]);
-  assert.equal(reloaded.checks[1].label, 'Updated pins');
-  assert.equal(reloaded.checks[1].lastRunAt, initial.now + 30_000);
+  assert.equal(checkAt(reloaded.checks, 1).label, 'Updated pins');
+  assert.equal(checkAt(reloaded.checks, 1).lastRunAt, initial.now + 30_000);
   assert.ok(f.mounted.posts.some(post => (post.payload as DriftModel).checks.some(row =>
     row.label === 'Updated pins' && row.result === 'never-run')));
   await f.tick(270_000);
   const next = await f.settled();
-  assert.equal(next.checks[0].lastRunAt, initial.now + 300_000);
-  assert.equal(next.checks[2].lastRunAt, initial.checks[2].lastRunAt);
+  assert.equal(checkAt(next.checks, 0).lastRunAt, initial.now + 300_000);
+  assert.equal(checkAt(next.checks, 2).lastRunAt, checkAt(initial.checks, 2).lastRunAt);
 });
 
 test('reload discards in-flight results and cancels stale queued runs', { timeout: 3000 }, async t => {
@@ -279,11 +288,11 @@ test('reload discards in-flight results and cancels stale queued runs', { timeou
   const logStart = f.mounted.logs.length;
   const posting = f.mounted.posts.length;
   await f.mounted.request('drift.run', {});
-  f.configure([{ ...f.checks[0], label: 'New files', argv: [f.drift] }], 2);
+  f.configure([{ ...checkAt(f.checks, 0), label: 'New files', argv: [f.drift] }], 2);
   await f.tick(60_000);
   const current = await f.state();
   assert.deepEqual(current.checks.map(row => row.label), ['New files']);
-  assert.equal((await f.settled()).checks[0].result, 'drift');
+  assert.equal(checkAt((await f.settled()).checks, 0).result, 'drift');
   assert.deepEqual(f.mounted.posts.slice(posting + 1).map(post =>
     (post.payload as DriftModel).checks.map(row => row.label)),
   [['New files'], ['New files']]);
@@ -306,7 +315,7 @@ test('missing config clears checks and stops timers until an owned file reappear
   const logCount = f.mounted.logs.length;
   await f.tick(300_000);
   assert.equal(f.mounted.logs.length, logCount);
-  f.configure([f.checks[0]]);
+  f.configure([checkAt(f.checks, 0)]);
   await f.tick(60_000);
   assert.equal((await f.settled()).status.text, 'drift ok');
 });

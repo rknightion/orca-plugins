@@ -12,8 +12,10 @@ test('validates optional display fields without coercing or altering literal tex
   for (const fix of ['', 'x'.repeat(300), '🧪'.repeat(300), 'printf "$HOME";\ntrue']) {
     const parsed = config({ group: 'Build hosts', fix });
     assert.ok(!('error' in parsed));
-    assert.equal(parsed.checks[0].fix, fix);
-    assert.equal(parsed.checks[0].group, 'Build hosts');
+    const parsedCheck = parsed.checks[0];
+    assert.ok(parsedCheck);
+    assert.equal(parsedCheck.fix, fix);
+    assert.equal(parsedCheck.group, 'Build hosts');
   }
   for (const fix of ['x'.repeat(301), '🧪'.repeat(301), ['true'], 1, null]) {
     assert.match((config({ fix }) as { error: string }).error, /^\$\.checks\[0\]\.fix:/);
@@ -44,6 +46,8 @@ test('restores only valid result/time rows and keeps the newest 24 in completion
   const prior = [...rows.slice(4), { result: 'drift', at: 90 }, { result: 'error', at: 90 }];
   assert.deepEqual([...entries], [['pins', prior], ['other', [{ result: 'ok', at: 3 }]]]);
   const last: HistoryRow = { result: 'error', at: 90 };
-  assert.deepEqual(appendHistory(entries.get('pins')!, last), [...prior.slice(1), last]);
+  const pins = entries.get('pins');
+  assert.ok(pins);
+  assert.deepEqual(appendHistory(pins, last), [...prior.slice(1), last]);
   assert.deepEqual(entries.get('pins'), prior); // Earlier publications are not mutated.
 });

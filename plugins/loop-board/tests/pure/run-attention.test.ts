@@ -13,20 +13,21 @@ const root = (suffix: string, stateStartedAt = deadline - hour, state = 'working
     agents: [{ paneKey: 'pane-a', conversationName: `pi loop ${runId}`, state, stateStartedAt,
       lastAssistantMessage: 'x'.repeat(201) + suffix }],
   }] } }, 'example');
-  assert.ok(Array.isArray(rows));
+  assert.ok(Array.isArray(rows) && rows[0]);
   return rows[0];
 };
 const key = checkoutKey(root(''));
-const row: RunStatusRow = { version: 1, checkout: '/example/map', repo: null, run: {
+const runPayload: NonNullable<RunStatusRow['run']> = {
   id: runId, dir: `/example/map/codex/${runId}`, protocol: 'v5', startedAt: deadline, unattended: false,
   closed: false, needsYou: [], needsYouAt: null, parked: [], closeout: null, lastMergedAt: null,
-} };
+};
+const row: RunStatusRow = { version: 1, checkout: '/example/map', repo: null, run: runPayload };
 const source = <T>(rows: T[], at: number, status: SourceState<T>['status'] = 'ok'): SourceState<T> => ({
   rows, status, lastOkAt: at, error: status === 'failing' ? 'unavailable' : null,
   failingSince: status === 'failing' ? at + 1 : null, running: false,
 });
 const status = (at: number, run: Partial<NonNullable<RunStatusRow['run']>> = {}, state?: SourceState<RunStatusRow>['status']): RunStatusSource => ({
-  ...source([{ ...row, run: { ...row.run!, ...run } }], at, state), environment: 'example', workspace: 'Map', path: '/example/map',
+  ...source([{ ...row, run: { ...runPayload, ...run } }], at, state), environment: 'example', workspace: 'Map', path: '/example/map',
 });
 const model = (agents: SourceState<AgentRow>, runStatus?: RunStatusSource) => ({ agents: { example: agents },
   ...(runStatus ? { runStatus: { [key]: runStatus } } : {}),
@@ -49,6 +50,7 @@ test('missed wake is agents-only and needs strict grace and state start comparis
   assert.deepEqual(check(afterGrace, agent, afterGrace, 'ok', status(afterGrace, { closed: true, id: 'run-20300101-2' }))
     .map(s => [s.kind, s.tone]), [['missed-wake', 'danger']]);
   const [stall] = check(afterGrace);
+  assert.ok(stall);
   assert.equal(stall.kind, 'missed-wake');
   assert.equal(stall.tone, 'danger');
   assert.match(stall.reason, /review the map/);
@@ -91,7 +93,7 @@ test('silent root needs contiguous working observations, including changes past 
   const changed = root('changed');
   assert.equal(initial.message, changed.message);
   for (const [current, previousAt] of [[changed, deadline], [root('first', deadline), deadline],
-    [root('first', initial.stateStartedAt!, 'waiting'), deadline], [initial, deadline - 36_000], [initial, null]] as const) {
+    [root('first', initial.stateStartedAt ?? undefined, 'waiting'), deadline], [initial, deadline - 36_000], [initial, null]] as const) {
     const at = deadline + 1;
     assert.deepEqual(check(trackRootSilence(tracked, [current], previousAt, at), at, status(at)), []);
   }
@@ -103,7 +105,9 @@ test('needs-you rows age from their first poll, track distinct items and drop cl
   const details = { needsYou: [{ lane: 'build', pr: 12, what: 'Choose the colour' }, { lane: 'build', pr: 12, what: 'Choose the colour' }],
     needsYouAt: deadline - hour, parked: [{ title: 'Review the map' }], unattended: true };
   const first = status(deadline, details);
-  const seen = trackRunNeeds(new Map(), key, first.rows[0], deadline);
+  const firstRow = first.rows[0];
+  assert.ok(firstRow);
+  const seen = trackRunNeeds(new Map(), key, firstRow, deadline);
   const check = (at: number, s = status(at, details), times = seen) =>
     deriveRunAttention(model(source([agent], at), s), new Map([[key, times]]), {}, at).needsYou;
   assert.deepEqual(check(deadline, first).map(r => r.kind), ['request', 'request', 'parked', 'unattended']);
@@ -113,9 +117,11 @@ test('needs-you rows age from their first poll, track distinct items and drop cl
   assert.ok(check(later + 1, status(later, details, 'failing')).every(r => r.tone === 'warning'));
   const closed = status(later, { ...details, closed: true });
   assert.deepEqual(check(later, closed), []);
-  assert.equal(closed.rows[0].run?.closed, true);
-  const cleared = trackRunNeeds(seen, key, status(later).rows[0], later);
-  const newSightings = trackRunNeeds(cleared, key, first.rows[0], later + 1);
+  assert.equal(closed.rows[0]?.run?.closed, true);
+  const laterRow = status(later).rows[0];
+  assert.ok(laterRow);
+  const cleared = trackRunNeeds(seen, key, laterRow, later);
+  const newSightings = trackRunNeeds(cleared, key, firstRow, later + 1);
   assert.ok(check(later + 1, status(later + 1, details), newSightings).every(r => r.firstSeenAt === later + 1 && r.tone === 'warning'));
   assert.deepEqual(check(later, status(later, { ...details, id: 'run-20300101-2' })), []);
   assert.deepEqual(check(later, status(later, { unattended: true })), []);

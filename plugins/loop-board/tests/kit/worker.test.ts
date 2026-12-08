@@ -159,15 +159,16 @@ test('discovers run-status on the first agent poll and separates same-named chec
   assert.deepEqual(f.calls('status-one'), [['run-status', '--json', firstCheckout]]);
   assert.deepEqual(f.calls('status-two'), [['run-status', '--json', secondCheckout]]);
   assert.deepEqual(f.calls('unexpected-status'), []);
-  const initial = first.needsYou!.find(row => row.reason === 'Approve the first change')!;
-  assert.notEqual(first.needsYou![0].key, first.needsYou![1].key);
+  const initial = first.needsYou?.find(row => row.reason === 'Approve the first change');
+  assert.ok(initial);
+  assert.notEqual(first.needsYou?.[0]?.key, first.needsYou?.[1]?.key);
   f.hold('status-two');
   f.set('status-one', runStatus(firstCheckout, 'Approve the first change', { unattended: true }));
   f.set('status-two', { version: 7 });
   t.mock.timers.tick(50_000);
   await f.worker.request('board.refresh', {});
   const updated = await f.wait(m => m.needsYou?.length === 3, 'the first checkout refreshes while the second is held');
-  assert.equal(updated.needsYou!.find(row => row.key === initial.key)?.firstSeenAt, now);
+  assert.equal(updated.needsYou?.find(row => row.key === initial.key)?.firstSeenAt, now);
   await awaitValue(() => f.calls('status-two').length === 2 ? true : undefined, 'held run-status process started');
   await f.worker.request('board.refresh', {});
   assert.equal(f.calls('status-two').length, 2);
@@ -181,17 +182,18 @@ test('discovers run-status on the first agent poll and separates same-named chec
     'the replacement process reports failure');
   assert.equal(f.calls('status-two').length, 3);
   assert.equal(f.calls('status-two').at(-1)?.includes('--replacement'), true);
-  const secondSource = Object.values(failed.runStatus!).find(s => s.path === secondCheckout)!;
-  assert.equal(secondSource.rows[0].run?.needsYou[0].what, 'Approve the second change');
+  const secondSource = Object.values(failed.runStatus ?? {}).find(s => s.path === secondCheckout);
+  assert.ok(secondSource);
+  assert.equal(secondSource.rows[0]?.run?.needsYou[0]?.what, 'Approve the second change');
   assert.match(secondSource.error ?? '', /version/);
   assert.match(failed.status.tooltip, /run-status .*source failing/);
   const closeout = { landed: ['Example change'], parked: [], decisions: [] };
   f.set('status-one', runStatus(firstCheckout, 'Approve the first change', { closed: true, closeout }));
   f.set('status-two', runStatus(secondCheckout, 'Approve the second change', { startedAt: new Date(now - 4 * 3_600_000).toISOString() }));
   await f.worker.request('board.refresh', {});
-  const recovered = await f.wait(m => m.runStatus?.[initial.checkoutKey]?.rows[0].run?.closed === true
+  const recovered = await f.wait(m => m.runStatus?.[initial.checkoutKey]?.rows[0]?.run?.closed === true
     && m.stalls?.some(s => s.kind === 'no-merge') === true, 'closed run is retained as the other checkout recovers');
-  assert.deepEqual(recovered.runStatus![initial.checkoutKey].rows[0].run?.closeout, closeout);
+  assert.deepEqual(recovered.runStatus?.[initial.checkoutKey]?.rows[0]?.run?.closeout, closeout);
   assert.deepEqual(recovered.needsYou?.map(row => row.reason), ['Approve the second change']);
   assert.equal(recovered.stalls?.length, 1);
   assert.equal(recovered.status.tone, 'danger');
@@ -217,11 +219,11 @@ test('notifies only on successful status polls, with staggered checkout seeding 
   f.set('status-one', { version: 7 });
   f.set('status-two', runStatus(secondCheckout, 'Review the chart'));
   const failed = await f.refresh();
-  assert.equal(Object.values(failed.runStatus!).find(s => s.path === firstCheckout)?.status, 'failing');
+  assert.equal(Object.values(failed.runStatus ?? {}).find(s => s.path === firstCheckout)?.status, 'failing');
   assert.deepEqual(f.notifications(), [needs, needs, needs, needs]);
   f.set('status-one', updated);
   const recovered = await f.refresh();
-  assert.equal(Object.values(recovered.runStatus!).find(s => s.path === firstCheckout)?.status, 'ok');
+  assert.equal(Object.values(recovered.runStatus ?? {}).find(s => s.path === firstCheckout)?.status, 'ok');
   assert.deepEqual(f.notifications(), [needs, needs, needs, needs]);
   // Losing and rediscovering a loop root must not discard the notification history.
   f.set('alpha', agents('done'));
@@ -238,7 +240,7 @@ test('notifies only on successful status polls, with staggered checkout seeding 
     landed: ['Example merge'], parked: ['An example item'], decisions: ['An example choice', 'Another choice'],
   } }));
   const closed = await f.refresh();
-  assert.equal(Object.values(closed.runStatus!).find(s => s.path === firstCheckout)?.rows[0].run?.closed, true);
+  assert.equal(Object.values(closed.runStatus ?? {}).find(s => s.path === firstCheckout)?.rows[0]?.run?.closed, true);
   await f.refresh();
   assert.deepEqual(f.notifications(), [needs, needs, needs, needs,
     { title: 'Loop finished: example/demo', body: '1 landed, 1 parked, 2 decisions' }]);
@@ -269,20 +271,21 @@ test('raises and clears missed wake through the agent source with no run-status 
   await f.ready();
   const deadline = now - 15 * 60_000;
   const alpha = checkoutAgents();
-  const agent = alpha.result.worktrees[0].agents[0];
-  Object.assign(agent, { lastAssistantMessage: 'x'.repeat(210) + '\nWAITING: review the map until ' + new Date(deadline).toISOString() });
+  const agent = alpha.result.worktrees[0]?.agents[0];
+  assert.ok(agent);
+  Object.assign(agent, { lastAssistantMessage: `${'x'.repeat(210)}\nWAITING: review the map until ${new Date(deadline).toISOString()}` });
   f.set('alpha', alpha);
   await f.worker.request('board.refresh', {});
   const stalled = await f.wait(m => m.stalls?.some(s => s.kind === 'missed-wake') === true, 'fresh agents-only poll detects missed wake');
   assert.equal(stalled.runStatus, undefined);
   assert.equal(stalled.stalls?.length, 1);
-  assert.equal(stalled.agents.alpha.rows[0].message, 'x'.repeat(200));
+  assert.equal(stalled.agents.alpha?.rows[0]?.message, 'x'.repeat(200));
   assert.equal(stalled.status.tone, 'danger');
   assert.match(stalled.status.tooltip, /Missed wake: review the map/);
   agent.stateStartedAt = deadline;
   f.set('alpha', alpha);
   await f.worker.request('board.refresh', {});
-  const resumed = await f.wait(m => m.agents.alpha.rows[0]?.stateStartedAt === deadline, 'agent resumes at the deadline');
+  const resumed = await f.wait(m => m.agents.alpha?.rows[0]?.stateStartedAt === deadline, 'agent resumes at the deadline');
   assert.equal(resumed.stalls?.length ?? 0, 0);
   assert.equal(resumed.status.tone, 'neutral');
   assert.deepEqual(f.notifications(), []);
@@ -293,25 +296,26 @@ test('publishes amber then red for a waiting lane and ages the same pull row bet
   const first = await f.ready();
   assert.equal(first.status.text, '2 working · 1 blocked');
   assert.equal(first.status.tone, 'warning');
-  assert.equal(first.pulls?.rows[0].greenForMinutes, 20);
-  assert.equal(first.pulls?.rows[0].overdue, false);
+  assert.equal(first.pulls?.rows[0]?.greenForMinutes, 20);
+  assert.equal(first.pulls?.rows[0]?.overdue, false);
   assert.equal(first.pullsTotal, 2);
   assert.ok(f.statusCalls().some(s => s.tone === 'warning' && s.text === first.status.text));
   f.set('alpha', agents('waiting'));
   for (let i = 1; i <= 3; i++) {
     t.mock.timers.tick(20_000);
-    await f.wait(m => m.agents.alpha.lastOkAt === now + i * 20_000, 'scheduled agent poll');
+    await f.wait(m => m.agents.alpha?.lastOkAt === now + i * 20_000, 'scheduled agent poll');
   }
   const aged = await f.state();
-  assert.equal(aged.agents.alpha.rows[0].needsInputSince, now);
+  assert.equal(aged.agents.alpha?.rows[0]?.needsInputSince, now);
   assert.equal(aged.status.tone, 'danger');
   assert.match(aged.status.tooltip, /Example lane blocked for 1m/);
-  assert.equal(aged.pulls?.rows[0].greenForMinutes, 21);
-  assert.equal(aged.pulls?.rows[0].overdue, true);
+  assert.equal(aged.pulls?.rows[0]?.greenForMinutes, 21);
+  assert.equal(aged.pulls?.rows[0]?.overdue, true);
   assert.equal(f.calls('pulls').length, 1);
   const published = f.worker.posts.at(-1);
-  assert.equal(published?.event, 'board.changed');
-  assert.equal((published?.payload as BoardModel).pulls?.rows[0].greenForMinutes, 21);
+  assert.ok(published);
+  assert.equal(published.event, 'board.changed');
+  assert.equal((published.payload as BoardModel).pulls?.rows[0]?.greenForMinutes, 21);
   assert.ok(f.statusCalls().some(s => s.tone === 'danger' && s.text === '2 working · 1 blocked · 1 PR'));
   assert.deepEqual(f.worker.refusals, []);
 });
@@ -326,24 +330,24 @@ test('retains failed source rows while the other sources refresh and skips a bus
   f.hold('alpha');
   t.mock.timers.tick(10_000);
   const refreshing = await f.worker.request('board.refresh', {}) as BoardModel;
-  assert.equal(refreshing.agents.alpha.running, true);
+  assert.equal(refreshing.agents.alpha?.running, true);
   await awaitValue(() => f.calls('alpha').length === 2 ? true : undefined, 'held agent process started');
-  const updated = await f.wait(m => m.agents.beta.lastOkAt === now + 10_000 && m.loops?.rows[0]?.id === 2
+  const updated = await f.wait(m => m.agents.beta?.lastOkAt === now + 10_000 && m.loops?.rows[0]?.id === 2
     && m.pulls?.rows[0]?.title === 'Second change' && m.costs?.lastOkAt === now + 10_000
     && m.rateLimits?.lastOkAt === now + 10_000, 'unrelated sources must finish while alpha is held');
-  assert.equal(updated.agents.beta.rows[0].subagents[0].state, 'unknown');
+  assert.equal(updated.agents.beta?.rows[0]?.subagents[0]?.state, 'unknown');
   assert.equal(updated.status.tone, 'warning');
-  assert.equal(updated.agents.beta.error, 'unknown state "future-state"');
+  assert.equal(updated.agents.beta?.error, 'unknown state "future-state"');
   assert.match(updated.status.tooltip, /agents \(beta\): unknown state "future-state"/);
   assert.equal(await f.worker.command('board.refresh'), 'refreshing 5 sources');
   t.mock.timers.tick(10_000);
   f.release('alpha');
-  const failure = await f.wait(m => m.agents.alpha.status === 'failing', 'held agent poll should report parse failure');
+  const failure = await f.wait(m => m.agents.alpha?.status === 'failing', 'held agent poll should report parse failure');
   assert.equal(f.calls('alpha').length, 2);
-  assert.deepEqual(failure.agents.alpha.rows, first.agents.alpha.rows);
-  assert.equal(failure.agents.alpha.lastOkAt, now);
-  assert.equal(failure.agents.alpha.failingSince, now + 20_000);
-  assert.match(failure.agents.alpha.error ?? '', /output not understood: \$\.result\.worktrees/);
+  assert.deepEqual(failure.agents.alpha?.rows, first.agents.alpha?.rows);
+  assert.equal(failure.agents.alpha?.lastOkAt, now);
+  assert.equal(failure.agents.alpha?.failingSince, now + 20_000);
+  assert.match(failure.agents.alpha?.error ?? '', /output not understood: \$\.result\.worktrees/);
   assert.match(failure.status.tooltip, /agents \(alpha\) source failing/);
   assert.ok(f.worker.logs.some(line => /^source agents\/alpha: failing 1 rows \d+ms$/.test(line)));
   assert.equal(await f.worker.command('board.show'), 'Opened Loop board');
@@ -357,7 +361,7 @@ test('bounds a long status tooltip without losing the update time', async t => {
   const workspace = '😀'.repeat(150);
   f.set('alpha', agents('blocked', workspace));
   t.mock.timers.tick(20_000);
-  const updated = await f.wait(m => m.agents.alpha.rows[0]?.workspace === workspace, 'long workspace should be published');
+  const updated = await f.wait(m => m.agents.alpha?.rows[0]?.workspace === workspace, 'long workspace should be published');
   const tooltip = updated.status.tooltip;
   assert.ok(tooltip.length <= 256, `tooltip is ${tooltip.length} UTF-16 code units`);
   assert.match(tooltip, /^😀/u);
@@ -371,9 +375,9 @@ test('stops sources on invalid reload, ignores old results, and starts the repai
   const f = await fixture(t);
   await f.ready();
   t.mock.timers.tick(60_000);
-  await f.wait(m => !m.agents.alpha.running && !m.agents.beta.running, 'initial scheduled polls settle');
+  await f.wait(m => !m.agents.alpha?.running && !m.agents.beta?.running, 'initial scheduled polls settle');
   t.mock.timers.tick(50_000);
-  await f.wait(m => !m.agents.alpha.running && !m.agents.beta.running, 'scheduled agent polls settle');
+  await f.wait(m => !m.agents.alpha?.running && !m.agents.beta?.running, 'scheduled agent polls settle');
   const previousStarts = f.calls('alpha').length;
   f.hold('alpha');
   await f.worker.request('board.refresh', {});

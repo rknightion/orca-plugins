@@ -8,7 +8,9 @@ const output = { type: 'Collapsible', label: 'Output' }
 
 test('acknowledges the displayed failure and keeps the real result visible', async () => {
   const { drift: resting, acknowledged } = samples
-  const { fingerprint } = resting.checks[0]
+  const check = resting.checks[0]
+  assert.ok(check)
+  const { fingerprint } = check
   const calls: unknown[] = []
   const panel = await mount(panelModule, { host: mockHost({ requests: {
     'drift.state': resting,
@@ -74,6 +76,7 @@ test('shows drift metadata and lets a settled output control open and close the 
   const panel = await mount(panelModule, { host: mockHost(scenarios.drift) })
   try {
     const check = samples.drift.checks[0]
+    assert.ok(check)
     assert.ok(panel.find({ type: 'Badge', text: 'Drift' }))
     assert.equal(panel.find({ type: 'RelativeTime' })?.props.at, check.lastRunAt)
     assert.ok(panel.find({ type: 'Text', text: 'Duration: 24 ms' }))

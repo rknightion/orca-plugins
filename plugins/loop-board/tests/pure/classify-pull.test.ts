@@ -16,6 +16,12 @@ function rows(input: unknown = fixture()) {
   return parsed.rows;
 }
 
+function rowAt(index: number, input: unknown = fixture()) {
+  const row = rows(input)[index];
+  assert.ok(row);
+  return row;
+}
+
 for (const [number, cls, overdue, greenForMinutes] of [
   [11, 'failing', false, null], // A head review does not override failure.
   [12, 'pending', false, null],
@@ -34,7 +40,7 @@ for (const [number, cls, overdue, greenForMinutes] of [
 test('uses latest context time, overdue strictly after the boundary, independent of auto-merge', () => {
   const input = fixture();
   input.data.search.nodes[2].autoMergeRequest = null;
-  const row = rows(input)[2]!;
+  const row = rowAt(2, input);
   const boundary = Date.parse('2026-01-01T11:55:00Z');
   assert.equal(row.autoMerge, false);
   assert.deepEqual(classifyPull(row, boundary, reviewWaitMinutes), {
@@ -49,7 +55,7 @@ test('uses latest context time, overdue strictly after the boundary, independent
 test('a green draft is not overdue even with no head review', () => {
   const input = fixture();
   input.data.search.nodes[2].isDraft = true;
-  assert.deepEqual(classifyPull(rows(input)[2]!, now, reviewWaitMinutes), {
+  assert.deepEqual(classifyPull(rowAt(2, input), now, reviewWaitMinutes), {
     cls: 'awaiting-review', overdue: false, greenForMinutes: 25,
   });
 });
@@ -57,7 +63,7 @@ test('a green draft is not overdue even with no head review', () => {
 test('EXPECTED takes precedence over a head review', () => {
   const input = fixture();
   input.data.search.nodes[3].commits.nodes[0].commit.statusCheckRollup.state = 'EXPECTED';
-  assert.deepEqual(classifyPull(rows(input)[3]!, now, reviewWaitMinutes), {
+  assert.deepEqual(classifyPull(rowAt(3, input), now, reviewWaitMinutes), {
     cls: 'pending', overdue: false, greenForMinutes: null,
   });
 });
@@ -68,24 +74,24 @@ test('an unsubmitted head review and a review without a commit do not count', ()
     { state: 'PENDING', submittedAt: null, commit: { oid: 'head-14' } },
     { state: 'APPROVED', submittedAt: '2026-01-01T11:51:00Z', commit: null },
   ];
-  assert.equal(classifyPull(rows(input)[3]!, now, reviewWaitMinutes).cls, 'awaiting-review');
+  assert.equal(classifyPull(rowAt(3, input), now, reviewWaitMinutes).cls, 'awaiting-review');
 });
 
 test('without dated contexts age is unknown; a future timestamp is clamped to zero', () => {
   const input = fixture();
   const contexts = input.data.search.nodes[2].commits.nodes[0].commit.statusCheckRollup.contexts;
   contexts.nodes = [{ __typename: 'CheckRun', completedAt: null }];
-  assert.deepEqual(classifyPull(rows(input)[2]!, now, reviewWaitMinutes), {
+  assert.deepEqual(classifyPull(rowAt(2, input), now, reviewWaitMinutes), {
     cls: 'awaiting-review', overdue: false, greenForMinutes: null,
   });
   contexts.nodes[0].completedAt = '2026-01-01T12:02:00Z';
-  assert.deepEqual(classifyPull(rows(input)[2]!, now, reviewWaitMinutes), {
+  assert.deepEqual(classifyPull(rowAt(2, input), now, reviewWaitMinutes), {
     cls: 'awaiting-review', overdue: false, greenForMinutes: 0,
   });
 });
 
 test('spreading the derived fields yields a plain model row and does not affect future classification', () => {
-  const row = rows()[2]!;
+  const row = rowAt(2);
   const modelRow = { ...row, ...classifyPull(row, now, reviewWaitMinutes) };
   assert.equal(modelRow.greenForMinutes, 25);
   assert.equal(modelRow.overdue, true);

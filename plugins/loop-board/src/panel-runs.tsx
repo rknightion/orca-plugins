@@ -76,7 +76,7 @@ export function RunningLoopCard({ agent, run, repo, pulls, pricedCostUsd, now, o
         <Text weight="semibold">Pull requests</Text>
         {pulls.length === 0 ? <Text muted>No open pull requests</Text> : <List label="Pull requests">
           {pulls.map(pull => <ListItem key={`${pull.repo}#${pull.number}`} title={pull.title}
-            description={`${pull.repo} #${pull.number}`} onPress={onPull ? () => onPull(pull) : undefined}>
+            description={`${pull.repo} #${pull.number}`} {...(onPull ? { onPress: () => onPull(pull) } : {})}>
             <Row gap="xs" wrap>
               <Badge>{pullClasses[pull.cls]}</Badge>
               {pull.isDraft && <Badge>Draft</Badge>}

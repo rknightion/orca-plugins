@@ -21,8 +21,10 @@ test('maps panes and subagents with stable keys, keeping a working root with a b
       { key: 'sample|tree-a|pane-a|lane-c', id: 'lane-c', state: 'done', startedAt: null, agentType: null, description: null },
     ],
   });
-  assert.equal(rows[1].key, 'sample|tree-b|pane-a');
-  assert.equal(rows[1].needsInput, false);
+  const [, second] = rows;
+  assert.ok(second);
+  assert.equal(second.key, 'sample|tree-b|pane-a');
+  assert.equal(second.needsInput, false);
 });
 
 test('normalises missing optional fields to null or an empty subagent list', () => {
@@ -47,8 +49,10 @@ test('keeps only valid top-level agent terminal addresses without dropping rows'
   const rows = parseWorktreePs(json, 'sample');
   assert.ok(Array.isArray(rows));
   assert.equal(rows.length, tree.agents.length + 1);
-  assert.equal(rows[0].address, 'term_sample-1');
-  assert.equal(Object.hasOwn(rows[0].subagents[0], 'address'), false);
+  const first = rows[0];
+  assert.ok(first?.subagents[0]);
+  assert.equal(first.address, 'term_sample-1');
+  assert.equal(Object.hasOwn(first.subagents[0], 'address'), false);
   assert.ok(rows.slice(1).every((row) => !Object.hasOwn(row, 'address')));
 });
 
@@ -76,15 +80,17 @@ test('recognises only explicit top-level loop titles and inspects the full messa
   ];
   const rows = parseWorktreePs(json, 'sample');
   assert.ok(Array.isArray(rows));
-  assert.equal(rows[0].workspaceId, 'tree-a');
-  assert.equal(rows[0].workspacePath, '/example/first');
-  assert.deepEqual(rows[0].subagents, []);
-  assert.equal(rows[0].message, 'x'.repeat(200));
-  assert.equal(rows[0].loopRoot?.runId, 'run-20300101-1');
-  assert.deepEqual(rows[0].loopRoot?.waiting, { what: 'review', deadline: Date.UTC(2030, 0, 1, 12) });
-  assert.equal(rows[1].loopRoot, undefined);
-  assert.equal(rows[2].loopRoot, undefined);
-  assert.equal(rows[3].loopRoot?.runId, 'run-20300101-2');
+  const [first, second, third, fourth] = rows;
+  assert.ok(first && second && third && fourth);
+  assert.equal(first.workspaceId, 'tree-a');
+  assert.equal(first.workspacePath, '/example/first');
+  assert.deepEqual(first.subagents, []);
+  assert.equal(first.message, 'x'.repeat(200));
+  assert.equal(first.loopRoot?.runId, 'run-20300101-1');
+  assert.deepEqual(first.loopRoot?.waiting, { what: 'review', deadline: Date.UTC(2030, 0, 1, 12) });
+  assert.equal(second.loopRoot, undefined);
+  assert.equal(third.loopRoot, undefined);
+  assert.equal(fourth.loopRoot?.runId, 'run-20300101-2');
 });
 
 test('retains unknown states without treating them or the main agent state as needing input', () => {
@@ -97,9 +103,11 @@ test('retains unknown states without treating them or the main agent state as ne
   const rows = parseWorktreePs(json, 'sample');
   assert.ok(Array.isArray(rows));
   assert.equal(rows.length, 2);
-  assert.equal(rows[0].state, 'unknown');
-  assert.equal(rows[0].subagents[0].state, 'unknown');
-  assert.equal(rows[0].mainState, 'blocked');
-  assert.equal(rows[0].needsInput, false);
-  assert.equal(rows[0].message, 'a'.repeat(199) + '🗺');
+  const first = rows[0];
+  assert.ok(first?.subagents[0]);
+  assert.equal(first.state, 'unknown');
+  assert.equal(first.subagents[0].state, 'unknown');
+  assert.equal(first.mainState, 'blocked');
+  assert.equal(first.needsInput, false);
+  assert.equal(first.message, 'a'.repeat(199) + '🗺');
 });
