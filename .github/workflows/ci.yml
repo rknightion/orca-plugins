@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@f103ce475506e7b7d9e1be3666fe09477bf5e381 # v1.45.2
+        uses: rknightion/.github/.github/actions/setup-just@811bf676f938740426a100c26e336238387dfb0d # v1.47.0
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -48,7 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@f103ce475506e7b7d9e1be3666fe09477bf5e381 # v1.45.2
+        uses: rknightion/.github/.github/actions/setup-just@811bf676f938740426a100c26e336238387dfb0d # v1.47.0
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -120,7 +120,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@f103ce475506e7b7d9e1be3666fe09477bf5e381 # v1.45.2
+        uses: rknightion/.github/.github/actions/setup-just@811bf676f938740426a100c26e336238387dfb0d # v1.47.0
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -171,7 +171,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@f103ce475506e7b7d9e1be3666fe09477bf5e381 # v1.45.2
+        uses: rknightion/.github/.github/actions/setup-just@811bf676f938740426a100c26e336238387dfb0d # v1.47.0
       - run: just hooks
       - name: Scan tree and history (private terms)
         if: ${{ !github.event.pull_request.head.repo.fork }}
