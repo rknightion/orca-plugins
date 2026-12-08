@@ -110,13 +110,17 @@ function Workspaces({ rows, now }: { rows: AgentRow[]; now: number }) {
     if (group) group.push(agent);
     else groups.set(key, [agent]);
   }
-  return <Stack gap="sm">{Array.from(groups, ([key, agents]) => <Card key={key}>
-    <Stack gap="sm">
-      <Text weight="semibold">{agents[0].workspace}</Text>
-      {(agents[0].repo || agents[0].branch) && <Text muted>{[agents[0].repo, agents[0].branch].filter(Boolean).join(' · ')}</Text>}
-      {agents.map(agent => <Agent key={agent.key} agent={agent} now={now} />)}
-    </Stack>
-  </Card>)}</Stack>;
+  return <Stack gap="sm">{Array.from(groups, ([key, agents]) => {
+    const first = agents[0];
+    if (!first) return null;
+    return <Card key={key}>
+      <Stack gap="sm">
+        <Text weight="semibold">{first.workspace}</Text>
+        {(first.repo || first.branch) && <Text muted>{[first.repo, first.branch].filter(Boolean).join(' · ')}</Text>}
+        {agents.map(agent => <Agent key={agent.key} agent={agent} now={now} />)}
+      </Stack>
+    </Card>;
+  })}</Stack>;
 }
 
 function Agents({ agents, now, cardRoots }: Pick<BoardModel, 'agents' | 'now'> & { cardRoots: ReadonlySet<AgentKey> }) {
@@ -216,11 +220,12 @@ function RunCards({ runningCards = [], closeoutCards = [], costs, now }: Pick<Bo
     {runningCards.length > 0 && <Stack gap="xs">
       <Heading level={2}>Running loops</Heading>
       {runningCards.map(({ key, ...card }) => <RunningLoopCard key={key} {...card} now={now}
-        onFocus={card.agent.address ? controls?.focus : undefined} onPull={openPull} />)}
+        {...(card.agent.address && controls ? { onFocus: controls.focus } : {})} onPull={openPull} />)}
     </Stack>}
     {closeoutCards.length > 0 && <Stack gap="xs">
       <Heading level={2}>Closeouts</Heading>
-      {closeoutCards.map(({ key, ...card }) => <ClosedLoopCard key={key} {...card} onDismiss={controls ? () => controls.dismiss(key) : undefined} />)}
+      {closeoutCards.map(({ key, ...card }) => <ClosedLoopCard key={key} {...card}
+        {...(controls ? { onDismiss: () => controls.dismiss(key) } : {})} />)}
     </Stack>}
     {costs?.status === 'failing' && <Stack gap="xs"><Text muted>Session costs</Text><SourceFooter source={costs} now={now} /></Stack>}
   </Stack>;
@@ -237,7 +242,7 @@ function Pulls({ source, total, now }: { source: SourceState<PullRow>; total: nu
         <List label={group.title}>
           {rows.map(pull => <ListItem key={`${pull.repo}#${pull.number}`}
             title={pull.title} description={`${pull.repo} #${pull.number}`}
-            onPress={isGitHub(pull.url) ? () => openPull(pull) : undefined}>
+            {...(isGitHub(pull.url) ? { onPress: () => openPull(pull) } : {})}>
             <Row gap="xs" wrap>
               {pull.greenForMinutes !== null && <Text muted={!pull.overdue}>{`green for ${pull.greenForMinutes}m`}</Text>}
               {pull.autoMerge && <Badge>auto-merge</Badge>}
@@ -267,10 +272,11 @@ export default function Panel() {
   const current = read(model);
   const error = read(notice);
   const terminalError = read(focusError);
+  const onRefresh = read(refresh);
   return <Stack gap="md">
     <Row justify="between" align="center" wrap>
       <Heading level={1}>Loop board</Heading>
-      <Button icon="refresh" onPress={read(refresh) ?? undefined}>Refresh now</Button>
+      <Button icon="refresh" {...(onRefresh ? { onPress: onRefresh } : {})}>Refresh now</Button>
     </Row>
     {error !== null && <Callout tone="warning" title={error} />}
     {terminalError !== null && <Callout tone="warning" title={terminalError} />}

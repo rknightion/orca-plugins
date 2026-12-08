@@ -29,13 +29,23 @@ test-kit:
     resources=${ORCA_PLUGIN_RESOURCES:-/opt/Orca/resources/app.asar.unpacked/resources/plugins/declarative}
     node --test --experimental-strip-types --import "$(cd "$resources" && pwd -P)/orca-test-register.mjs" 'plugins/*/tests/kit/**/*.test.ts*'
 
+# Lint TypeScript and JavaScript files with Biome
+[group('check')]
+lint:
+    npx --no-install biome ci --error-on-warnings .
+
+# Detect unused files, exports and dependencies with Knip
+[group('check')]
+knip:
+    npx --no-install knip --treat-config-hints-as-errors
+
 # Type-check plugins with generated Orca declarations
 [group('check')]
 typecheck:
     #!/usr/bin/env bash
     set -euo pipefail
     for plugin in plugins/*/; do
-      if [[ -f "${plugin}tsconfig.json" && -d "${plugin}.orca/types" ]]; then npx --no-install tsc -p "$plugin"; fi
+      if [[ -f "${plugin}tsconfig.json" && -d "${plugin}.orca/types" ]]; then npx --no-install tsc --noEmit -p "$plugin"; fi
     done
 
 # Validate plugin manifests with the Orca CLI
@@ -49,7 +59,7 @@ validate:
 
 # Run the portable gate and every available Orca check
 [group('check')]
-check: test leak
+check: test lint knip leak
     #!/usr/bin/env bash
     set -euo pipefail
     resources=${ORCA_PLUGIN_RESOURCES:-/opt/Orca/resources/app.asar.unpacked/resources/plugins/declarative}

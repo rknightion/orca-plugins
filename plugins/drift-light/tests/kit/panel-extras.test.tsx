@@ -4,6 +4,7 @@ import { samples } from '../../src/panel.check.ts'
 import type { CheckState, DriftModel } from '../../src/protocol.ts'
 
 const acknowledged = samples.acknowledged.checks[0]
+assert.ok(acknowledged)
 const fix = (id: string) => `printf '<${id}> %s' "$HOME";\ntrue`
 const row = (id: string, result: CheckState['result'], group?: string): CheckState => ({
   ...acknowledged, id, label: `Check ${id}`, result, fix: fix(id), acknowledged: id === 'beta',

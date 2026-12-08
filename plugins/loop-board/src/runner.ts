@@ -14,6 +14,12 @@ export type RunResult = {
   spawnError: string | null;
 };
 
+function spawnCommand(argv: string[], grouped: boolean) {
+  const [command, ...args] = argv;
+  if (command === undefined) throw new TypeError('The "file" argument must be of type string. Received undefined');
+  return spawn(command, args, { shell: false, detached: grouped, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
 export function run(
   argv: string[], { timeoutMs = 30_000, maxBytes = 1024 * 1024 }: { timeoutMs?: number; maxBytes?: number } = {},
 ): Promise<RunResult> {
@@ -25,9 +31,9 @@ export function run(
   const finish = () => ({ ...result, durationMs: performance.now() - started });
 
   const grouped = process.platform !== 'win32';
-  let child;
+  let child: ReturnType<typeof spawnCommand>;
   try {
-    child = spawn(argv[0], argv.slice(1), { shell: false, detached: grouped, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawnCommand(argv, grouped);
   } catch (error) {
     result.spawnError = error instanceof Error ? error.message : String(error);
     return Promise.resolve(finish());

@@ -62,7 +62,8 @@ test('running card renders the matched run and delegates focus and pull presses'
 });
 
 test('running card distinguishes unavailable fields and shows no unavailable action', async () => {
-  const panel = await mount(() => <RunningLoopCard agent={{ ...agent, loopRoot: undefined, subagents: [] }}
+  const { loopRoot: _, ...agentWithoutLoop } = agent;
+  const panel = await mount(() => <RunningLoopCard agent={{ ...agentWithoutLoop, subagents: [] }}
     run={{ ...run, startedAt: null }} repo={null} pulls={[]} pricedCostUsd={null} now={now} />);
   try {
     for (const text of [/Unknown repository · run-20300101-1/, /Elapsed: unknown/, /Priced root cost: unknown/,

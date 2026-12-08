@@ -23,7 +23,7 @@ export function outputTail({ stdout, stderr }: Pick<RunResult, 'stdout' | 'stder
   }
   const bytes = Buffer.from(output.slice(start + 1));
   let offset = Math.max(0, bytes.length - 4096);
-  while ((bytes[offset] & 0xc0) === 0x80) offset++;
+  while (offset < bytes.length && ((bytes[offset] ?? 0) & 0xc0) === 0x80) offset++;
   return bytes.toString('utf8', offset);
 }
 

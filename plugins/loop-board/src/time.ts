@@ -6,6 +6,7 @@ export function parseDateTime(value: string): number | null {
   const match = dateTime.exec(value);
   if (!match || match[0] !== value) return null;
   const [, y, m, d, h, min, sec = '0', fraction = '', sign, offsetH = '0', offsetM = '0'] = match;
+  if (y === undefined || m === undefined || d === undefined || h === undefined || min === undefined) return null;
   if (+m < 1 || +m > 12 || +d < 1 || +d > 31 || +h > 23 || +min > 59 || +sec > 59
     || +offsetH > 23 || +offsetM > 59) return null;
 
@@ -23,7 +24,9 @@ export function parseWaiting(message: string | null): { what: string; deadline: 
   if (!trimmed) return null;
   const line = trimmed.slice(trimmed.lastIndexOf('\n') + 1);
   const match = /^WAITING:[ \t]+(.+)[ \t]+until[ \t]+(\S+)$/.exec(line);
-  if (!match || !match[1].trim()) return null;
-  const deadline = parseDateTime(match[2]);
-  return deadline === null ? null : { what: match[1].trim(), deadline };
+  const what = match?.[1]?.trim();
+  const until = match?.[2];
+  if (!what || until === undefined) return null;
+  const deadline = parseDateTime(until);
+  return deadline === null ? null : { what, deadline };
 }

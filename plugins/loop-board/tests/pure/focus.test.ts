@@ -13,7 +13,7 @@ function agent(environment = 'sample environment'): AgentRow {
     worktreeId: 'tree-a', displayName: 'Map editor',
     agents: [{ paneKey: 'pane-a', address: 'term_sample-1', state: 'working' }],
   }] } }, environment);
-  assert.ok(Array.isArray(rows));
+  assert.ok(Array.isArray(rows) && rows[0]);
   return rows[0];
 }
 
@@ -27,7 +27,9 @@ test('uses the terminal address and environment from the selected agent, not its
 test('refuses unknown agents and agents without a routable address', () => {
   assert.deepEqual(buildFocusArgv('orca', undefined), { error: 'unknown agent' });
   for (const address of [undefined, 'pane-a', 'term_', 'term_sample\n', 'term_sample --json']) {
-    assert.deepEqual(buildFocusArgv('orca', { ...agent(), address }), { error: 'agent has no terminal address' });
+    const base = agent();
+    const { address: _, ...withoutAddress } = base;
+    assert.deepEqual(buildFocusArgv('orca', address === undefined ? withoutAddress : { ...base, address }), { error: 'agent has no terminal address' });
   }
 });
 

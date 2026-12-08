@@ -35,6 +35,29 @@ jobs:
       - run: npm ci
       - run: just test
 
+  lint:
+    name: lint and dead exports
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@811bf676f938740426a100c26e336238387dfb0d # v1.47.0
+      - name: Select Node 24 from the runner image
+        run: |
+          shopt -s nullglob
+          homes=("${RUNNER_TOOL_CACHE}/node/"24.*/x64/bin)
+          test "${#homes[@]}" -gt 0
+          "${homes[-1]}/node" -e 'if (process.versions.node.split(".")[0] !== "24") process.exit(1)'
+          echo "${homes[-1]}" >> "${GITHUB_PATH}"
+      - run: npm ci
+      - run: just lint
+      - run: just knip
+
   test-kit:
     name: Orca kit tests
     runs-on: ubuntu-26.04
@@ -195,7 +218,7 @@ jobs:
   ci-success:
     name: ci-success
     if: ${{ always() }}
-    needs: [test, test-kit, typecheck, leak, zizmor]
+    needs: [test, lint, test-kit, typecheck, leak, zizmor]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}

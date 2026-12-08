@@ -21,6 +21,7 @@ test('zero repositories need no request; one uses the Commit fragment and raw st
   const argv = buildDefaultBranchesArgv('gh', ['123/false']);
   assert.ok(argv);
   const query = argv[4];
+  assert.ok(query !== undefined);
   assert.match(query, /^query=query\s*\(\$owner0:\s*String!,\s*\$name0:\s*String!\)/);
   assert.match(query, /r0:\s*repository\(owner:\s*\$owner0,\s*name:\s*\$name0\)/);
   assert.match(query, /defaultBranchRef\s*\{\s*name\s*target\s*\{\s*\.\.\. on Commit\s*\{/);
@@ -39,7 +40,9 @@ test('one sorted and deduplicated batch maps response aliases back to their repo
   assert.deepEqual(argv.slice(5), [
     '-f', 'owner0=demo-team', '-f', 'name0=alpha', '-f', 'owner1=sample-team', '-f', 'name1=zeta',
   ]);
-  assert.deepEqual([...argv[4].matchAll(/r(\d+):\s*repository\(owner:\s*\$owner\1,\s*name:\s*\$name\1\)/g)]
+  const query = argv[4];
+  assert.ok(query !== undefined);
+  assert.deepEqual([...query.matchAll(/r(\d+):\s*repository\(owner:\s*\$owner\1,\s*name:\s*\$name\1\)/g)]
     .map(match => match[1]), ['0', '1']);
   assert.deepEqual(parseDefaultBranches({ data: { r1: repository('FAILURE'), r0: repository('SUCCESS', 'main') } }, repos), [
     { repo: 'demo-team/alpha', name: 'main', oid, state: 'SUCCESS', committedAt: Date.parse(committedDate) },

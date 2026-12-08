@@ -36,8 +36,16 @@ test('stores only current completions, including identical results in one millis
       } },
     }) }, { host });
     let mounted = await mount();
-    const state = async () => (await mounted.request('drift.state', {}) as DriftModel).checks[0];
-    const run = async () => (await mounted.request('drift.run', { id: 'pins' }) as DriftModel).checks[0];
+    const state = async () => {
+      const check = (await mounted.request('drift.state', {}) as DriftModel).checks[0];
+      assert.ok(check);
+      return check;
+    };
+    const run = async () => {
+      const check = (await mounted.request('drift.run', { id: 'pins' }) as DriftModel).checks[0];
+      assert.ok(check);
+      return check;
+    };
     async function settled() {
       const deadline = performance.now() + 2000;
       do {
@@ -60,7 +68,8 @@ test('stores only current completions, including identical results in one millis
       const completed: HistoryRow = { result: 'drift', at: now };
       assert.deepEqual(first.history, [...initial.slice(1), completed]);
       assert.equal(first.outputTail, 'fixture drift');
-      const ack = mounted.request('drift.acknowledge', { id: 'pins', fingerprint: first.fingerprint!, acknowledged: true });
+      assert.ok(first.fingerprint);
+      const ack = mounted.request('drift.acknowledge', { id: 'pins', fingerprint: first.fingerprint, acknowledged: true });
       assert.deepEqual((await state()).history, first.history);
       assert.deepEqual((await run()).history, first.history);
       assert.deepEqual((await settled()).history, [...initial.slice(2), completed, completed]);

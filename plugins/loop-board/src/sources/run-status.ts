@@ -89,12 +89,21 @@ export function parseRunStatus(value: unknown): RunStatusRow | { error: string }
   }
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function buildRunStatusArgv(prefix: string[], path: string | null): string[] | { error: string } {
   if (!absolute(path)) return { error: 'run-status needs an absolute workspace path without NUL' };
-  if (posix.basename(prefix[0]) !== 'ssh') return [...prefix, path];
+  const exe = prefix[0];
+  if (exe === undefined || posix.basename(exe) !== 'ssh') return [...prefix, path];
   // OpenSSH joins the remote command arguments for the login shell. Only the appended
   // path is untrusted here; the configuration owner supplies the rest of the command.
-  if (/[\x00-\x1f\x7f]/.test(path)) return { error: 'SSH workspace path contains a control character' };
+  if (hasControlChar(path)) return { error: 'SSH workspace path contains a control character' };
   const word = /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
   return [...prefix, word];
 }

@@ -15,13 +15,14 @@ const agent: AgentRow = {
   stateStartedAt: now - 10_000, conversationName: null, message: 'Waiting for confirmation.',
   subagents: [], needsInput: true, needsInputSince: now - 5_000,
 };
+const blockedSource: SourceState<AgentRow> = { ...source, rows: [agent] };
 const blocked: BoardModel = {
   ...empty, status: { text: '1 blocked', tone: 'warning', tooltip: 'Example workspace blocked for 5s\nupdated 12:00' },
-  agents: { example: { ...source, rows: [agent] } },
+  agents: { example: blockedSource },
 };
 const failing: BoardModel = {
   ...blocked, agents: { example: {
-    ...blocked.agents.example, status: 'failing', failingSince: now - 1000,
+    ...blockedSource, status: 'failing', failingSince: now - 1000,
     error: 'output not understood: $.result.worktrees: expected array',
   } },
 };
