@@ -6,7 +6,7 @@
     "node": ">=24"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@electron/asar": "4.3.4",
     "@types/node": "26.6.12",
     "knip": "6.55.0",
