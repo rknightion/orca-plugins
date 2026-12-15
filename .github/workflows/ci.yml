@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
+        uses: rknightion/.github/.github/actions/setup-just@6d09b76c0acb57c776d925f8743cf20a99fce8b7 # v1.50.3
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -46,7 +46,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
+        uses: rknightion/.github/.github/actions/setup-just@6d09b76c0acb57c776d925f8743cf20a99fce8b7 # v1.50.3
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -71,7 +71,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
+        uses: rknightion/.github/.github/actions/setup-just@6d09b76c0acb57c776d925f8743cf20a99fce8b7 # v1.50.3
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -143,7 +143,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
+        uses: rknightion/.github/.github/actions/setup-just@6d09b76c0acb57c776d925f8743cf20a99fce8b7 # v1.50.3
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -194,7 +194,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
+        uses: rknightion/.github/.github/actions/setup-just@6d09b76c0acb57c776d925f8743cf20a99fce8b7 # v1.50.3
       - run: just hooks
       - name: Scan tree and history (private terms)
         if: ${{ !github.event.pull_request.head.repo.fork }}
