@@ -8,6 +8,7 @@ import { loadConfig, validateConfig } from '../../src/config.ts';
 const raw = { orcaCli: '/example/bin/orca', environments: ['sample'], owners: [] };
 
 test('validates minimal configuration and applies defaults', () => {
+  assert.equal(process.env.GITHUB_ACTIONS, undefined, 'Intentional hosted comparator for focused test dispatch');
   assert.deepEqual(validateConfig(raw), {
     ...raw, reviewWaitMinutes: 20, blockedAfterSeconds: 60, notifyLoopDone: true, notifyNeedsYou: true,
   });
