@@ -10,3 +10,14 @@ guarded-paths: bin/leak-scan, bin/leak-terms-hash, bin/test_leak_scan.py, hooks/
 
 The root runs `just validate` on the server host. The Orca kit and type-check jobs must pass
 on the pull request head as part of `ci-success`.
+
+## Focused proof
+
+Run the same file and test name on both pushed commits, using a separate dispatch for each.
+
+```sh
+gh workflow run red-proof.yml -f ref="$sha" -f package=plugins/loop-board/tests/pure/config.test.ts -f run_pattern='validates minimal configuration'
+```
+
+Use a pure or kit test file. The job fetches the pinned Orca resources only for kit tests.
+Check the logged commit and the failing assertion. An empty selection fails the job.
