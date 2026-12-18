@@ -1,0 +1,56 @@
+name: Focused test
+run-name: Focused test of ${{ inputs.package }} at ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Pushed commit SHA or branch
+        type: string
+        required: true
+      package:
+        description: One pure or kit test file under plugins/
+        type: string
+        required: true
+      run_pattern:
+        description: Node test name regular expression
+        type: string
+        required: true
+        default: '.*'
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - name: Run the selected tests and require a pass
+        env:
+          TEST_FILE: ${{ inputs.package }}
+          RUN_PATTERN: ${{ inputs.run_pattern }}
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          [[ "$TEST_FILE" =~ ^plugins/[a-zA-Z0-9_-]+/tests/(pure|kit)/[a-zA-Z0-9_./-]+\.test\.tsx?$ ]]
+          [[ -f "$TEST_FILE" && "$TEST_FILE" != *..* && -n "$RUN_PATTERN" ]]
+          args=()
+          if [[ "$TEST_FILE" == */tests/kit/* ]]; then
+            node scripts/fetch-orca-resources.mjs
+            args+=(--import "$PWD/.orca/resources/orca-test-register.mjs")
+          fi
+          # A separate test process can report the file itself as a pass for an empty selection.
+          report=$(mktemp)
+          node --test --experimental-strip-types --test-isolation=none "${args[@]}" \
+            --test-reporter=tap --test-name-pattern="$RUN_PATTERN" "$TEST_FILE" | tee "$report"
+          grep -Eq '^# pass [1-9][0-9]*$' "$report" || { echo 'No matching test passed' >&2; exit 1; }
