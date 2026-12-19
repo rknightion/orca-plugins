@@ -84,7 +84,7 @@ export type RunStatusRow = {
   run: {
     id: string;
     dir: string;
-    protocol: 'v5' | null;
+    protocol: 'v5' | 'v5.5' | null;
     startedAt: number | null; // All timestamps here are epoch milliseconds.
     unattended: boolean;
     closed: boolean;

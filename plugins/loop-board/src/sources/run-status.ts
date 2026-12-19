@@ -51,7 +51,9 @@ function parseRun(value: unknown): RunStatusRow['run'] {
   const run = object(value, '$.run');
   const id = string(run.id, '$.run.id');
   if (!/^run-\d{8}-\d+$/.test(id)) invalid('$.run.id', 'run-YYYYMMDD-n');
-  if (run.protocol !== 'v5' && run.protocol !== null) invalid('$.run.protocol', 'v5 or null');
+  if (run.protocol !== 'v5' && run.protocol !== 'v5.5' && run.protocol !== null) {
+    invalid('$.run.protocol', 'v5, v5.5 or null');
+  }
   const closeout = run.closeout === null ? null : object(run.closeout, '$.run.closeout');
   return {
     id, dir: pathString(run.dir, '$.run.dir'), protocol: run.protocol,
