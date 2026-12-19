@@ -149,6 +149,36 @@ else {
   return { set, config, configPath, host, worker, state, wait, ready, calls, hold, release, statusCalls, notifications, refresh };
 }
 
+test('run-status preserves v5, v5.5 and null and rejects unknown or invalid protocols', async t => {
+  const f = await fixture(t, true);
+  const initial = await f.wait(m => m.needsYou?.length === 2, 'both v5 runs reach the board');
+  const source = (model: BoardModel, path: string) => {
+    const result = Object.values(model.runStatus ?? {}).find(s => s.path === path);
+    assert.ok(result);
+    return result;
+  };
+  assert.equal(source(initial, firstCheckout).rows[0]?.run?.protocol, 'v5');
+
+  f.set('status-one', runStatus(firstCheckout, 'Review the chart', { protocol: 'v5.5' }));
+  f.set('status-two', runStatus(secondCheckout, 'Review the map', { protocol: null }));
+  const updated = await f.refresh();
+  for (const [path, protocol] of [[firstCheckout, 'v5.5'], [secondCheckout, null]] as const) {
+    const current = source(updated, path);
+    assert.equal(current.status, 'ok', current.error ?? undefined);
+    assert.equal(current.rows[0]?.run?.protocol, protocol);
+  }
+  assert.ok(updated.needsYou?.some(row => row.reason === 'Review the chart'));
+
+  f.set('status-one', runStatus(firstCheckout, 'Unknown version', { protocol: 'v5.6' }));
+  f.set('status-two', runStatus(secondCheckout, 'Wrong type', { protocol: 5.5 }));
+  const invalid = await f.refresh();
+  for (const path of [firstCheckout, secondCheckout]) {
+    const current = source(invalid, path);
+    assert.equal(current.status, 'failing');
+    assert.match(current.error ?? '', /\$\.run\.protocol:/);
+  }
+});
+
 test('discovers run-status on the first agent poll and separates same-named checkouts through refresh and reload', async t => {
   const f = await fixture(t, true);
   const first = await f.wait(m => m.needsYou?.length === 2 || m.configError !== null, 'run-status starts without a clock tick');
