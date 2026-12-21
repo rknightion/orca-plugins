@@ -219,7 +219,9 @@ test('discovers run-status on the first agent poll and separates same-named chec
   assert.match(failed.status.tooltip, /run-status .*source failing/);
   const closeout = { landed: ['Example change'], parked: [], decisions: [] };
   f.set('status-one', runStatus(firstCheckout, 'Approve the first change', { closed: true, closeout }));
-  f.set('status-two', runStatus(secondCheckout, 'Approve the second change', { startedAt: new Date(now - 4 * 3_600_000).toISOString() }));
+  f.set('status-two', runStatus(secondCheckout, 'Approve the second change', {
+    startedAt: new Date(now - 4 * 3_600_000).toISOString(), lastMergedAt: new Date(now - 4 * 3_600_000).toISOString(),
+  }));
   await f.worker.request('board.refresh', {});
   const recovered = await f.wait(m => m.runStatus?.[initial.checkoutKey]?.rows[0]?.run?.closed === true
     && m.stalls?.some(s => s.kind === 'no-merge') === true, 'closed run is retained as the other checkout recovers');
