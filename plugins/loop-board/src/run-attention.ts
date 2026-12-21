@@ -102,7 +102,8 @@ export function deriveRunAttention(model: Pick<BoardModel, 'agents' | 'runStatus
       }
       const statusAt = status ? freshAt(status, now, runStatusPoll) : null;
       if (!run || statusAt === null) continue;
-      const mergeAt = run.lastMergedAt ?? run.startedAt;
+      // A null merge time is unknown, not a stall. An earlier run's merge does not count against this one.
+      const mergeAt = run.lastMergedAt === null ? null : Math.max(run.lastMergedAt, run.startedAt ?? 0);
       if (mergeAt !== null && !seenMerges.has(key)) {
         seenMerges.add(key);
         const elapsed = statusAt - mergeAt;
