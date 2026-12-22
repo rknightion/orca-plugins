@@ -18,7 +18,7 @@ Copy the [example](example.json) to `~/.config/orca-plugins/loop-board.json`, or
 | `runStatus` | Optional map of environment names to non-empty command argv prefixes. Omit an environment to disable this source there. |
 | `needsYouRedMinutes` | Needs-you items turn red when older than this many minutes, measured from their first successful poll. Default 30, range 1 to 1440. |
 | `wakeGraceMinutes` | Grace period after a root's reported wake deadline. Default 10, range 0 to 1440. |
-| `noMergeWarnHours` | An open run with no merge for longer than this many hours gets an amber warning. At 3 hours it goes red. Default 2.5, range 0.01 to 3. |
+| `noMergeWarnHours` | An open run with no merge for longer than this many hours gets an amber warning. At 3 hours it goes red. The wait starts at the later of the repository's last merge and the run start. There is no warning while the last merge time is unknown, because the lookup failed or the repository has never merged a pull request. Default 2.5, range 0.01 to 3. |
 | `silentMinutes` | Minutes of unchanged observations of a working root before an amber warning. Default 45, range 1 to 1440. |
 | `notifyLoopDone` | Notify when an observed open run closes. Boolean, default true. |
 | `notifyNeedsYou` | Notify when a successful run-status poll finds a new item for the Needs you section. Boolean, default true. |

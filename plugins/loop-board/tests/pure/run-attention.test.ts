@@ -56,24 +56,37 @@ test('missed wake is agents-only and needs strict grace and state start comparis
   assert.match(stall.reason, /review the map/);
 });
 
-test('no-merge uses the merge or run start and ages only fresh matching open runs', () => {
+test('no-merge needs a known merge, ages from the later of merge and run start and only for fresh matching open runs', () => {
   const agent = root('');
   const check = (at: number, s: RunStatusSource, agentSource = source([agent], at)) =>
     deriveRunAttention(model(agentSource, s), new Map(), {}, at).stalls.map(row => [row.kind, row.tone]);
   const warn = deadline + 2.5 * hour;
   const stop = deadline + 3 * hour;
-  assert.deepEqual(check(warn, status(warn)), []);
-  assert.deepEqual(check(warn + 1, status(warn + 1)), [['no-merge', 'warning']]);
-  assert.deepEqual(check(stop, status(stop)), [['no-merge', 'danger']]);
-  assert.deepEqual(check(stop, status(stop, { lastMergedAt: stop - minute })), []);
+  // An unknown merge time, such as a failed lookup, is not evidence of a stall.
+  assert.deepEqual(check(warn + 1, status(warn + 1)), []);
+  assert.deepEqual(check(stop, status(stop)), []);
+  // A merge before the run started is aged from the run start.
+  const before = { lastMergedAt: deadline - 48 * hour };
+  assert.deepEqual(check(deadline + minute, status(deadline + minute, before)), []);
+  assert.deepEqual(check(warn, status(warn, before)), []);
+  assert.deepEqual(check(warn + 1, status(warn + 1, before)), [['no-merge', 'warning']]);
+  assert.deepEqual(check(stop, status(stop, before)), [['no-merge', 'danger']]);
+  // A merge during the run restarts the wait.
+  const during = { lastMergedAt: deadline + hour };
+  assert.deepEqual(check(warn + hour, status(warn + hour, during)), []);
+  assert.deepEqual(check(warn + hour + 1, status(warn + hour + 1, during)), [['no-merge', 'warning']]);
+  assert.deepEqual(check(stop + hour, status(stop + hour, during)), [['no-merge', 'danger']]);
+  // With no run start, the merge time is the only measure.
+  assert.deepEqual(check(stop, status(stop, { ...before, startedAt: null })), [['no-merge', 'danger']]);
   assert.deepEqual(check(stop, status(stop, { startedAt: null })), []);
-  assert.deepEqual(check(stop, status(stop, { closed: true })), []);
-  assert.deepEqual(check(stop, status(stop, { id: 'run-20300101-2' })), []);
-  assert.deepEqual(check(stop, status(stop, {}, 'failing')), []);
-  assert.deepEqual(check(stop, status(stop - 81_000)), []);
-  assert.deepEqual(check(stop, status(stop), source([agent], stop, 'failing')), []);
-  assert.deepEqual(check(stop, status(stop), source([agent], stop - 36_000)), []);
-  assert.deepEqual(check(warn + 1, status(warn)), [], 'a wall clock tick does not imply no new merge');
+  assert.deepEqual(check(stop, status(stop, { lastMergedAt: stop - minute })), []);
+  assert.deepEqual(check(stop, status(stop, { ...before, closed: true })), []);
+  assert.deepEqual(check(stop, status(stop, { ...before, id: 'run-20300101-2' })), []);
+  assert.deepEqual(check(stop, status(stop, before, 'failing')), []);
+  assert.deepEqual(check(stop, status(stop - 81_000, before)), []);
+  assert.deepEqual(check(stop, status(stop, before), source([agent], stop, 'failing')), []);
+  assert.deepEqual(check(stop, status(stop, before), source([agent], stop - 36_000)), []);
+  assert.deepEqual(check(warn + 1, status(warn, before)), [], 'a wall clock tick does not imply no new merge');
 });
 
 test('silent root needs contiguous working observations, including changes past the display excerpt', () => {
