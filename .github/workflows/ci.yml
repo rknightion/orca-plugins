@@ -215,22 +215,42 @@ jobs:
       actions: read
     uses: rknightion/.github/.github/workflows/zizmor.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
 
+  dependency-review:
+    name: dependency-review
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+
   ci-success:
     name: ci-success
     if: ${{ always() }}
-    needs: [test, lint, test-kit, typecheck, leak, zizmor]
+    needs: [test, lint, test-kit, typecheck, leak, zizmor, dependency-review]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Require every leaf job to have succeeded
         env:
-          NEEDS_RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "leaf results: ${NEEDS_RESULTS}"
-          for result in ${NEEDS_RESULTS}; do
-            if [ "${result}" != "success" ]; then
-              echo "a required job finished as ${result}" >&2
-              exit 1
-            fi
-          done
+          set -euo pipefail
+          printf '%s\n' "${NEEDS_JSON}" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          failures=$(jq -r --arg event "${EVENT_NAME}" '
+            to_entries[]
+            | select(
+                .value.result != "success"
+                and (
+                  .key != "dependency-review"
+                  or ($event != "push" and $event != "workflow_dispatch")
+                  or .value.result != "skipped"
+                )
+              )
+            | "\(.key)=\(.value.result)"
+          ' <<< "${NEEDS_JSON}")
+          if [ -n "${failures}" ]; then
+            echo "required job(s) failed: ${failures}" >&2
+            exit 1
+          fi
