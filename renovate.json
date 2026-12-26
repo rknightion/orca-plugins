@@ -1,3 +1,12 @@
 {
-  "$schema": "https://docs.renovatebot.com/renovate-schema.json"
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "packageRules": [
+    {
+      "description": "Keep the focused test runtime on the same Node major as CI",
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/red-proof.yml"],
+      "matchDepNames": ["node"],
+      "allowedVersions": "24.x"
+    }
+  ]
 }
