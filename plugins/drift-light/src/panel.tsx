@@ -4,6 +4,7 @@ import {
 } from 'orca'
 import type { PanelContext } from 'orca'
 import { groupChecks } from './groups.ts'
+import { defaultConfigPath, failureCauseLabels } from './protocol.ts'
 import type { DriftModel, HistoryRow } from './protocol.ts'
 
 type Check = DriftModel['checks'][number]
@@ -11,7 +12,12 @@ type Check = DriftModel['checks'][number]
 const model = atom<DriftModel | null>(null)
 const message = atom<string | null>(null)
 const pending = atom(false)
-type Actions = { run: (id?: string) => Promise<void>; acknowledge: (check: Check) => Promise<void> }
+type Actions = {
+  load: () => Promise<void>
+  reload: () => Promise<void>
+  run: (id?: string) => Promise<void>
+  acknowledge: (check: Check) => Promise<void>
+}
 const actions = atom<Actions | null>(null)
 
 const results = {
@@ -43,13 +49,7 @@ export function setup({ signal, subscriptions }: PanelContext) {
     }
   }
 
-  const before = posts
-  void plugin.request('drift.state', {}, { signal }).then(
-    (next) => accept(next, before),
-    () => { if (!signal.aborted && !read(model)) set(message, 'Could not load drift checks.') },
-  )
-
-  async function request(send: () => Promise<DriftModel>, failure: string) {
+  async function request(send: () => Promise<DriftModel>, failure: string, loadingState = false) {
     if (signal.aborted || read(pending)) return
     const before = posts
     set(pending, true)
@@ -57,13 +57,16 @@ export function setup({ signal, subscriptions }: PanelContext) {
     try {
       accept(await send(), before)
     } catch {
-      if (!signal.aborted) set(message, failure)
+      if (!signal.aborted && (!loadingState || !read(model))) set(message, failure)
     } finally {
       if (!signal.aborted) set(pending, false)
     }
   }
 
+  const load = () => request(() => plugin.request('drift.state', {}, { signal }), 'Could not load drift checks.', true)
   set(actions, {
+    load,
+    reload: () => request(() => plugin.request('drift.reload', {}, { signal }), 'Could not reload the configuration.'),
     run: id => request(() => plugin.request('drift.run', id === undefined ? {} : { id }, { signal }),
       'Could not start the requested checks.'),
     acknowledge: async ({ id, fingerprint, acknowledged }) => {
@@ -71,6 +74,7 @@ export function setup({ signal, subscriptions }: PanelContext) {
         { id, fingerprint, acknowledged: !acknowledged }, { signal }), 'Could not change the acknowledgement.')
     },
   })
+  void load()
 }
 
 function checkRow(check: Check, now: number, busy: boolean, actions: Actions) {
@@ -98,6 +102,8 @@ function checkRow(check: Check, now: number, busy: boolean, actions: Actions) {
           </Text>
           <Text size="xs" muted>Duration: {check.durationMs === null ? 'Unavailable' : `${check.durationMs} ms`}</Text>
           <Text size="xs" muted>Exit code: {check.exitCode ?? 'Unavailable'}</Text>
+          {check.cause && <Text size="xs" muted>{failureCauseLabels[check.cause]}</Text>}
+          {check.truncated && <Text size="xs" muted>Output truncated</Text>}
         </Row>
         {check.history && check.history.length > 0 && (
           <Row gap="xs" wrap>
@@ -139,10 +145,23 @@ export default function Panel() {
           </Button>
         )}
       </Row>
-      {error && <Callout tone="warning"><Text>{error}</Text></Callout>}
+      {error && (
+        <Callout tone="warning">
+          <Stack gap="sm">
+            <Text>{error}</Text>
+            {!state && controls && <Button disabled={busy} onPress={controls.load}>Retry</Button>}
+          </Stack>
+        </Callout>
+      )}
       {!state && !error && <Spinner label="Loading drift checks" />}
       {state && (state.configError !== null ? (
-        <Callout tone="danger" title="Configuration error"><Text>{state.configError}</Text></Callout>
+        <Callout tone="danger" title="Configuration error">
+          <Stack gap="sm">
+            <Text>{state.configError}</Text>
+            <Text>Create or fix the JSON file at the path above. The default is {defaultConfigPath}; you can change it under Configuration file in the plugin settings.</Text>
+            {controls && <Button disabled={busy} onPress={controls.reload}>Retry</Button>}
+          </Stack>
+        </Callout>
       ) : state.checks.length === 0 ? (
         <EmptyState title="No checks configured" />
       ) : controls && (

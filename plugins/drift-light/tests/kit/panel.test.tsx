@@ -1,10 +1,69 @@
-import { assert, mockHost, mount, test } from 'orca/testing'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test as nodeTest } from 'node:test'
+import { assert, hostError, mockHost, mount, mountWorker, test } from 'orca/testing'
 import * as panelModule from '../../src/panel.tsx'
 import scenarios, { samples } from '../../src/panel.check.ts'
+import * as workerModule from '../../src/worker.ts'
 
 const runAll = { type: 'Button', text: 'Run all now' }
 const runOne = { type: 'Button', text: 'Run now' }
 const output = { type: 'Collapsible', label: 'Output' }
+const retry = { type: 'Button', text: 'Retry' }
+
+nodeTest('recovers from invalid config when the panel retries', { timeout: 3000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'drift-config-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'drift.json')
+  writeFileSync(path, '{', { mode: 0o600 })
+  const worker = await mountWorker(workerModule, {
+    host: mockHost({ capabilities: ['settings:own', 'storage:own'], settings: { configPath: path } }),
+    commands: ['drift.show', 'drift.runAll'],
+  })
+  t.after(() => worker.deactivate())
+  const panel = await mount(panelModule, { host: mockHost({ requests: {
+    'drift.state': () => worker.request('drift.state', {}),
+    'drift.reload': () => worker.request('drift.reload', {}),
+  } }) })
+  try {
+    const configError = { type: 'Callout', label: 'Configuration error' }
+    assert.ok(panel.find(configError))
+    assert.ok(panel.find(retry), 'Configuration error should offer Retry')
+    assert.ok(panel.find({ type: 'Text', text: /Configuration file in the plugin settings/ }))
+    assert.ok(String(await worker.command('drift.show')).includes('Configuration file in the plugin settings'))
+    writeFileSync(path, JSON.stringify({ orcaCli: 'orca', checks: [] }))
+    await panel.press(retry)
+    assert.equal(panel.find(configError), null)
+    assert.ok(panel.find({ type: 'EmptyState', label: 'No checks configured' }))
+    assert.equal((await worker.request('drift.state', {})).configError, null)
+    assert.deepEqual(panel.warnings, [])
+    assert.deepEqual(panel.errors, [])
+  } finally {
+    await panel.unmount()
+  }
+})
+
+test('retries a failed initial drift state request', async () => {
+  let requests = 0
+  const panel = await mount(panelModule, { host: mockHost({ requests: {
+    'drift.state': () => {
+      if (++requests === 1) throw hostError('action_failed')
+      return samples['all-ok']
+    },
+  } }) })
+  try {
+    const warning = { type: 'Text', text: 'Could not load drift checks.' }
+    assert.ok(panel.find(warning))
+    assert.ok(panel.find(retry), 'Initial load error should offer Retry')
+    await panel.press(retry)
+    assert.equal(requests, 2)
+    assert.equal(panel.find(warning), null)
+    assert.ok(panel.find({ type: 'Badge', text: 'drift ok' }))
+  } finally {
+    await panel.unmount()
+  }
+})
 
 test('acknowledges the displayed failure and keeps the real result visible', async () => {
   const { drift: resting, acknowledged } = samples
@@ -58,6 +117,10 @@ for (const name of Object.keys(scenarios) as (keyof typeof scenarios)[]) {
       assert.equal(panel.findAll({ type: 'RelativeTime' }).length, model.checks.filter(check => check.lastRunAt !== null).length)
       for (const check of model.checks) {
         assert.ok(panel.find({ type: 'Text', text: check.label }))
+      }
+      if (name === 'error') {
+        assert.ok(panel.find({ type: 'Text', text: 'Timed out' }))
+        assert.ok(panel.find({ type: 'Text', text: 'Output truncated' }))
       }
       if (name === 'config-error') {
         assert.equal(panel.find({ type: 'Callout', label: 'Configuration error' })?.props.tone, 'danger')

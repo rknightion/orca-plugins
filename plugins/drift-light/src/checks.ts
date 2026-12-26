@@ -1,19 +1,25 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CheckConfig, Config } from './config.ts';
-import type { CheckState, HistoryRow } from './protocol.ts';
+import type { CheckState, FailureCause, HistoryRow } from './protocol.ts';
 import { createLimiter, run } from './runner.ts';
 import type { RunResult } from './runner.ts';
 
 type Rules = Pick<CheckConfig, 'okExitCodes' | 'driftExitCodes' | 'driftIfOutputContains'>;
 
+function failureCause(result: RunResult): FailureCause | null {
+  if (result.timedOut) return 'timeout';
+  if (result.spawnError !== null) return 'spawn-failure';
+  return result.signal !== null ? 'signal' : null;
+}
+
 export function classify(result: RunResult, check: Rules): 'ok' | 'drift' | 'error' {
-  if (result.timedOut || result.spawnError !== null) return 'error';
+  if (failureCause(result)) return 'error';
   if ((result.exitCode !== null && check.driftExitCodes.includes(result.exitCode)) ||
       (check.driftIfOutputContains !== undefined && result.stdout.includes(check.driftIfOutputContains))) return 'drift';
   return result.exitCode !== null && check.okExitCodes.includes(result.exitCode) ? 'ok' : 'error';
 }
 
-export function outputTail({ stdout, stderr }: Pick<RunResult, 'stdout' | 'stderr'>): string {
+export function outputTail({ stdout, stderr }: Pick<RunResult, 'stdout' | 'stderr'>) {
   const separator = stdout && stderr && !stdout.endsWith('\n') ? '\n' : '';
   const output = (stdout + separator + stderr).replace(/\r\n/g, '\n').replace(/\n$/, '');
   // Walk back from the end instead of allocating an array of every output line.
@@ -24,7 +30,7 @@ export function outputTail({ stdout, stderr }: Pick<RunResult, 'stdout' | 'stder
   const bytes = Buffer.from(output.slice(start + 1));
   let offset = Math.max(0, bytes.length - 4096);
   while (offset < bytes.length && ((bytes[offset] ?? 0) & 0xc0) === 0x80) offset++;
-  return bytes.toString('utf8', offset);
+  return { outputTail: bytes.toString('utf8', offset), truncated: start >= 0 || offset > 0 };
 }
 
 type Entry = { definition: CheckConfig; state: CheckState; timer?: ReturnType<typeof setInterval> };
@@ -32,7 +38,7 @@ type Entry = { definition: CheckConfig; state: CheckState; timer?: ReturnType<ty
 function newEntry(definition: CheckConfig): Entry {
   const { id, label } = definition;
   return { definition, state: { id, label, result: 'never-run', running: false, lastRunAt: null,
-    durationMs: null, exitCode: null, outputTail: '',
+    durationMs: null, exitCode: null, cause: null, truncated: false, outputTail: '',
     ...(definition.group === undefined ? {} : { group: definition.group }),
     ...(definition.fix === undefined ? {} : { fix: definition.fix }) } };
 }
@@ -63,8 +69,10 @@ export function createScheduler(changed: () => void, log: (line: string) => void
           log(`check ${logId}: ${result} exit=${exitCode} ${durationMs}ms`);
           if (!current()) return; // Never post stale results into a replacement row.
           const at = Date.now();
+          const tail = outputTail(completed);
           entry.state = { ...entry.state, result, exitCode, durationMs, lastRunAt: at,
-            outputTail: outputTail(completed), running: false };
+            outputTail: tail.outputTail, cause: failureCause(completed), truncated: completed.truncated || tail.truncated,
+            running: false };
           onComplete?.(check.id, { result, at });
           changed();
         } finally {

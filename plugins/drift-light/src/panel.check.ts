@@ -10,6 +10,8 @@ const neverRun: DriftModel['checks'][number] = {
   lastRunAt: null,
   durationMs: null,
   exitCode: null,
+  cause: null,
+  truncated: false,
   outputTail: '',
 }
 const ok = {
@@ -51,8 +53,9 @@ export const samples = {
     now,
   },
   error: {
-    checks: [{ ...ok, result: 'error', exitCode: null, outputTail: 'Sample reader timed out.', fingerprint: 'b'.repeat(64) }],
-    status: { text: 'drift ?1', tone: 'warning', tooltip: 'Colour samples: Sample reader timed out.' },
+    checks: [{ ...ok, result: 'error', exitCode: null, cause: 'timeout', truncated: true,
+      outputTail: 'Reading samples…', fingerprint: 'b'.repeat(64) }],
+    status: { text: 'drift ?1', tone: 'warning', tooltip: 'Colour samples: Timed out · Output truncated · Reading samples…' },
     configError: null,
     now,
   },

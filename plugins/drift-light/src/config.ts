@@ -3,8 +3,6 @@ import type { Stats } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export const defaultConfigPath = '~/.config/orca-plugins/drift-light.json';
-
 export type CheckConfig = {
   id: string;
   label: string;

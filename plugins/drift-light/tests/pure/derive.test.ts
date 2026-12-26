@@ -8,7 +8,7 @@ const now = new Date(2020, 0, 1, 14, 2).getTime();
 test('only acknowledged drift and errors count as OK', () => {
   const drift = {
     id: 'files', label: 'Files', result: 'drift', running: true, lastRunAt: now,
-    durationMs: 20, exitCode: 1, outputTail: 'Different', acknowledged: true,
+    durationMs: 20, exitCode: 1, cause: null, truncated: false, outputTail: 'Different', acknowledged: true,
   } as const;
   const error = { ...drift, id: 'health', label: 'Health', result: 'error' } as const;
   assert.equal(deriveStatus([drift, error], null, now).tone, 'success');
@@ -29,7 +29,8 @@ for (const [text, tone, results, error] of [
   test(`${text} has ${tone} tone and a timestamp`, () => {
     const checks: CheckState[] = results.map((result, i) => ({
       id: String(i), label: `Sample ${i}`, result, running: false, lastRunAt: null,
-      durationMs: null, exitCode: null, outputTail: result === 'never-run' ? '' : 'First line\nSecond line',
+      durationMs: null, exitCode: null, cause: null, truncated: false,
+      outputTail: result === 'never-run' ? '' : 'First line\nSecond line',
     }));
     const status = deriveStatus(checks, error, now);
     assert.equal(status.text, text);

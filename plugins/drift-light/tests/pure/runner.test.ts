@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { limiter, run } from '../../src/runner.ts';
+import { setImmediate } from 'node:timers/promises';
+import { createLimiter, limiter, run } from '../../src/runner.ts';
 
 test('runs argv without shell expansion and reports exit code 3', async () => {
   const result = await run(['/bin/sh', '-c', 'printf "%s" "$1"; printf warning >&2; exit 3', 'check', 'a; b']);
@@ -88,4 +89,41 @@ test('limiter is FIFO and frees the slot after a rejection', async () => {
   assert.deepEqual(seen, [1, 2, 3, 4]);
   releaseFirst();
   await one;
+});
+
+test('a free slot starts the first ready job behind a blocked head', async () => {
+  const queue = createLimiter(2);
+  const seen: string[] = [];
+  let activeId = false;
+  let releaseSame!: () => void;
+  let releaseOther!: () => void;
+  let releaseReady!: () => void;
+  const sameHeld = new Promise<void>(resolve => { releaseSame = resolve; });
+  const otherHeld = new Promise<void>(resolve => { releaseOther = resolve; });
+  const readyHeld = new Promise<void>(resolve => { releaseReady = resolve; });
+  const same = queue.schedule(async () => {
+    activeId = true;
+    seen.push('old check');
+    await sameHeld;
+    activeId = false;
+  });
+  const other = queue.schedule(async () => { seen.push('other check'); await otherHeld; });
+  const replacement = queue.schedule(async () => { seen.push('replacement'); }, () => !activeId);
+  const ready = queue.schedule(async () => { seen.push('first ready'); await readyHeld; });
+  const last = queue.schedule(async () => { seen.push('second ready'); });
+  try {
+    assert.deepEqual(seen, ['old check', 'other check']);
+    releaseOther();
+    await setImmediate();
+    assert.deepEqual(seen, ['old check', 'other check', 'first ready'], 'A ready job should take the free slot');
+    releaseReady();
+    await setImmediate();
+    assert.deepEqual(seen, ['old check', 'other check', 'first ready', 'second ready']);
+  } finally {
+    releaseOther();
+    releaseReady();
+    releaseSame();
+    await Promise.all([same, other, replacement, ready, last]);
+  }
+  assert.deepEqual(seen, ['old check', 'other check', 'first ready', 'second ready', 'replacement']);
 });

@@ -1,3 +1,13 @@
+export const defaultConfigPath = '~/.config/orca-plugins/drift-light.json';
+
+export const failureCauseLabels = {
+  timeout: 'Timed out',
+  'spawn-failure': 'Could not start',
+  signal: 'Stopped by a signal',
+} as const;
+
+export type FailureCause = keyof typeof failureCauseLabels;
+
 export type HistoryRow = { result: 'ok' | 'drift' | 'error'; at: number };
 
 export type CheckState = {
@@ -8,6 +18,8 @@ export type CheckState = {
   lastRunAt: number | null;
   durationMs: number | null;
   exitCode: number | null;
+  cause: FailureCause | null;
+  truncated: boolean;
   outputTail: string;
   fingerprint?: string;
   acknowledged?: boolean;
@@ -26,6 +38,7 @@ export type DriftModel = {
 declare module 'orca' {
   interface PluginRequests {
     'drift.state': { input: Record<string, never>; output: DriftModel };
+    'drift.reload': { input: Record<string, never>; output: DriftModel };
     'drift.run': { input: { id?: string }; output: DriftModel };
     'drift.acknowledge': { input: { id: string; fingerprint: string; acknowledged: boolean }; output: DriftModel };
   }

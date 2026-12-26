@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { failureFingerprint } from '../../src/acknowledgements.ts';
 
-const failure = { result: 'drift', exitCode: 1, outputTail: '2020-01-01 count 2' } as const;
+const failure = { result: 'drift', exitCode: 1, cause: null, outputTail: '2020-01-01 count 2' } as const;
 
 test('hashes the failure with each run of digits normalised', () => {
   const fingerprint = failureFingerprint(failure);

@@ -4,11 +4,14 @@ import type { CheckState } from './protocol.ts';
 export type Acknowledgement = { id: string; fingerprint: string; at: number };
 export const acknowledgementKey = 'drift.acknowledgements';
 
-export function failureFingerprint({ result, exitCode, outputTail }: Pick<CheckState, 'result' | 'exitCode' | 'outputTail'>): string | undefined {
+export function failureFingerprint({ result, exitCode, outputTail, cause }:
+  Pick<CheckState, 'result' | 'exitCode' | 'outputTail' | 'cause'>): string | undefined {
   if (result !== 'drift' && result !== 'error') return;
   // The boundaries stand for digit runs, without colliding with a literal placeholder in the tail.
   const normalised = outputTail.split(/[0-9]+/);
-  return createHash('sha256').update(JSON.stringify([result, exitCode, normalised])).digest('hex');
+  // Keep existing fingerprints for failures without a bounded cause.
+  const parts = cause === null ? [result, exitCode, normalised] : [result, exitCode, normalised, cause];
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
 export function restoreAcknowledgements(value: unknown): Map<string, Acknowledgement> {
