@@ -183,7 +183,7 @@ export default async function activate(orca: OrcaWorkerApi) {
 
   orca.panels.handle('drift.state', () => model);
   orca.panels.handle('drift.reload', async () => {
-    await reload();
+    if (configError !== null) await reload();
     return model;
   });
   orca.panels.handle('drift.run', input => {
