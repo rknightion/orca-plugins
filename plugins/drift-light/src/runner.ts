@@ -95,13 +95,15 @@ export function run(argv: string[], { timeoutMs = 30_000, maxBytes = 1024 * 1024
   });
 }
 
-// Resize the same FIFO on reload so pending jobs still share slots with old in-flight jobs.
+// Resize the same queue on reload so pending jobs still share slots with old in-flight jobs.
 export function createLimiter(limit: number) {
   let active = 0;
   const queue: Array<{ ready: () => boolean; start: () => Promise<void> }> = [];
   function drain() {
-    while (active < limit && queue[0]?.ready()) {
-      const job = queue.shift();
+    while (active < limit) {
+      const index = queue.findIndex(job => job.ready());
+      if (index === -1) break;
+      const [job] = queue.splice(index, 1);
       if (!job) break;
       active++;
       void job.start().finally(() => { active--; drain(); });
