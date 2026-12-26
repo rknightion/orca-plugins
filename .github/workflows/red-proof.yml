@@ -34,6 +34,12 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
+      - name: Check Node 24
+        shell: bash
+        run: |
+          version=$(node --version)
+          echo "Node $version"
+          [[ "$version" == v24.* ]] || { echo 'Expected Node 24' >&2; exit 1; }
       - run: npm ci
       - name: Run the selected tests and require a pass
         env:
