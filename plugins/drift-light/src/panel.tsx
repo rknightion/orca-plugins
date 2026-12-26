@@ -4,7 +4,7 @@ import {
 } from 'orca'
 import type { PanelContext } from 'orca'
 import { groupChecks } from './groups.ts'
-import { defaultConfigPath } from './protocol.ts'
+import { defaultConfigPath, failureCauseLabels } from './protocol.ts'
 import type { DriftModel, HistoryRow } from './protocol.ts'
 
 type Check = DriftModel['checks'][number]
@@ -102,6 +102,8 @@ function checkRow(check: Check, now: number, busy: boolean, actions: Actions) {
           </Text>
           <Text size="xs" muted>Duration: {check.durationMs === null ? 'Unavailable' : `${check.durationMs} ms`}</Text>
           <Text size="xs" muted>Exit code: {check.exitCode ?? 'Unavailable'}</Text>
+          {check.cause && <Text size="xs" muted>{failureCauseLabels[check.cause]}</Text>}
+          {check.truncated && <Text size="xs" muted>Output truncated</Text>}
         </Row>
         {check.history && check.history.length > 0 && (
           <Row gap="xs" wrap>

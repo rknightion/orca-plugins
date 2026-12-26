@@ -27,12 +27,13 @@ for (const [name, result, expected] of [
 
 test('keeps the last 20 lines in stdout then stderr order and caps UTF-8 bytes', () => {
   const stdout = `${Array.from({ length: 21 }, (_, i) => `line ${i}`).join('\n')}\n`;
-  const tail = outputTail({ stdout, stderr: 'warning\n' });
+  const { outputTail: tail, truncated } = outputTail({ stdout, stderr: 'warning\n' });
+  assert.equal(truncated, true);
   assert.equal(tail.split('\n').length, 20);
   assert.ok(tail.startsWith('line 2\n'));
   assert.ok(tail.endsWith('\nwarning'));
-  assert.equal(outputTail({ stdout: 'ok', stderr: 'warning' }), 'ok\nwarning');
-  const unicodeTail = outputTail({ stdout: '✓'.repeat(2000), stderr: '' });
+  assert.deepEqual(outputTail({ stdout: 'ok', stderr: 'warning' }), { outputTail: 'ok\nwarning', truncated: false });
+  const { outputTail: unicodeTail } = outputTail({ stdout: '✓'.repeat(2000), stderr: '' });
   assert.equal(unicodeTail, '✓'.repeat(1365));
   assert.ok(Buffer.byteLength(unicodeTail) <= 4096);
 });

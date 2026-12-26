@@ -118,6 +118,10 @@ for (const name of Object.keys(scenarios) as (keyof typeof scenarios)[]) {
       for (const check of model.checks) {
         assert.ok(panel.find({ type: 'Text', text: check.label }))
       }
+      if (name === 'error') {
+        assert.ok(panel.find({ type: 'Text', text: 'Timed out' }))
+        assert.ok(panel.find({ type: 'Text', text: 'Output truncated' }))
+      }
       if (name === 'config-error') {
         assert.equal(panel.find({ type: 'Callout', label: 'Configuration error' })?.props.tone, 'danger')
         assert.ok(panel.find({ type: 'Text', text: samples['config-error'].configError }))
