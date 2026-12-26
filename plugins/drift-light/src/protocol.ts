@@ -1,3 +1,5 @@
+export const defaultConfigPath = '~/.config/orca-plugins/drift-light.json';
+
 export type HistoryRow = { result: 'ok' | 'drift' | 'error'; at: number };
 
 export type CheckState = {
@@ -26,6 +28,7 @@ export type DriftModel = {
 declare module 'orca' {
   interface PluginRequests {
     'drift.state': { input: Record<string, never>; output: DriftModel };
+    'drift.reload': { input: Record<string, never>; output: DriftModel };
     'drift.run': { input: { id?: string }; output: DriftModel };
     'drift.acknowledge': { input: { id: string; fingerprint: string; acknowledged: boolean }; output: DriftModel };
   }

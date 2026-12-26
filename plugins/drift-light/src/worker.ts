@@ -3,10 +3,11 @@ import type { OrcaWorkerApi } from 'orca/worker';
 import { acknowledgementKey, failureFingerprint, restoreAcknowledgements } from './acknowledgements.ts';
 import type { Acknowledgement } from './acknowledgements.ts';
 import { createScheduler } from './checks.ts';
-import { configMtime, defaultConfigPath, loadConfig, validateConfig } from './config.ts';
+import { configMtime, loadConfig, validateConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { deriveStatus } from './derive.ts';
 import { appendHistory, historyKey, restoreHistory } from './history.ts';
+import { defaultConfigPath } from './protocol.ts';
 import type { DriftModel, HistoryRow } from './protocol.ts';
 import { run } from './runner.ts';
 import type { RunResult } from './runner.ts';
@@ -68,7 +69,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   let path: string | undefined;
   let mtimeMs: number | undefined;
   let stopped = false;
-  let polling = false;
+  let reloading: Promise<void> | undefined;
   let configTimer: ReturnType<typeof setInterval> | undefined;
   let acknowledgements = new Map<string, Acknowledgement>();
   let history = new Map<string, HistoryRow[]>();
@@ -137,50 +138,54 @@ export default async function activate(orca: OrcaWorkerApi) {
     publish();
   }
 
-  async function reload(starting = false) {
-    if (stopped || polling) return;
-    polling = true;
+  async function readConfig(starting: boolean) {
+    let setting: unknown;
     try {
-      let setting: unknown;
-      try {
-        setting = await orca.settings.get('configPath');
-      } catch {
-        if (!stopped) refuse(`${path ?? defaultConfigPath}: cannot read configPath setting`);
-        return;
-      }
-      if (stopped) return;
-      const next = typeof setting === 'string' ? setting : defaultConfigPath;
-      if (config && next === path && configMtime(next) === mtimeMs) return;
-      const pathChanged = path !== undefined && next !== path;
-      if (pathChanged) retainHistory(new Set());
-      path = next;
-      const loaded = loadConfig(next, validateConfig);
-      if (!loaded.ok) {
-        refuse(`${loaded.path || '(empty configPath)'}: ${loaded.error}`);
-        return;
-      }
-      if (acknowledgements.size) {
-        const before = acknowledgements.size;
-        const previous = new Map(config?.checks.map(check => [check.id, check]));
-        const retained = new Set(loaded.config.checks.filter(check =>
-          !pathChanged && (!config || isDeepStrictEqual(previous.get(check.id), check))).map(check => check.id));
-        for (const id of acknowledgements.keys()) {
-          if (!retained.has(id)) acknowledgements.delete(id);
-        }
-        if (before !== acknowledgements.size) void saveAcknowledgements();
-      }
-      retainHistory(new Set(loaded.config.checks.map(check => check.id)));
-      config = loaded.config;
-      mtimeMs = loaded.mtimeMs;
-      configError = null;
-      scheduler.replace(config, starting);
-      publish();
-    } finally {
-      polling = false;
+      setting = await orca.settings.get('configPath');
+    } catch {
+      if (!stopped) refuse(`${path ?? defaultConfigPath}: cannot read configPath setting`);
+      return;
     }
+    if (stopped) return;
+    const next = typeof setting === 'string' ? setting : defaultConfigPath;
+    if (config && next === path && configMtime(next) === mtimeMs) return;
+    const pathChanged = path !== undefined && next !== path;
+    if (pathChanged) retainHistory(new Set());
+    path = next;
+    const loaded = loadConfig(next, validateConfig);
+    if (!loaded.ok) {
+      refuse(`${loaded.path || '(empty configPath)'}: ${loaded.error}`);
+      return;
+    }
+    if (acknowledgements.size) {
+      const before = acknowledgements.size;
+      const previous = new Map(config?.checks.map(check => [check.id, check]));
+      const retained = new Set(loaded.config.checks.filter(check =>
+        !pathChanged && (!config || isDeepStrictEqual(previous.get(check.id), check))).map(check => check.id));
+      for (const id of acknowledgements.keys()) {
+        if (!retained.has(id)) acknowledgements.delete(id);
+      }
+      if (before !== acknowledgements.size) void saveAcknowledgements();
+    }
+    retainHistory(new Set(loaded.config.checks.map(check => check.id)));
+    config = loaded.config;
+    mtimeMs = loaded.mtimeMs;
+    configError = null;
+    scheduler.replace(config, starting);
+    publish();
+  }
+
+  function reload(starting = false) {
+    if (stopped) return;
+    reloading ??= readConfig(starting).finally(() => { reloading = undefined; });
+    return reloading;
   }
 
   orca.panels.handle('drift.state', () => model);
+  orca.panels.handle('drift.reload', async () => {
+    await reload();
+    return model;
+  });
   orca.panels.handle('drift.run', input => {
     const id = input?.id;
     if (id === undefined || typeof id === 'string') scheduler.runNow(id);
@@ -208,7 +213,9 @@ export default async function activate(orca: OrcaWorkerApi) {
       orca.log(line);
       return line;
     }
-    if (!config) return answer('no valid configuration');
+    if (!config) {
+      return answer(`no valid configuration. Create or fix ${defaultConfigPath}, or choose Configuration file in the plugin settings.`);
+    }
     const { orcaCli } = config;
     const listed = await run([orcaCli, 'plugin', 'list', '--json']);
     const listError = commandFailure(listed);
