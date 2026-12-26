@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+        uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -46,7 +46,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+        uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -71,7 +71,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+        uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -143,7 +143,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+        uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - name: Select Node 24 from the runner image
         run: |
           shopt -s nullglob
@@ -194,7 +194,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+        uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - run: just hooks
       - name: Scan tree and history (private terms)
         if: ${{ !github.event.pull_request.head.repo.fork }}
@@ -213,7 +213,7 @@ jobs:
       security-events: write
       contents: read
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+    uses: rknightion/.github/.github/workflows/zizmor.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
 
   dependency-review:
     name: dependency-review
@@ -221,7 +221,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
 
   ci-success:
     name: ci-success
