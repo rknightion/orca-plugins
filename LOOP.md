@@ -16,7 +16,7 @@ on the pull request head as part of `ci-success`.
 Run the same file and test name on both pushed commits, using a separate dispatch for each.
 
 ```sh
-gh workflow run red-proof.yml -f ref="$sha" -f package=plugins/loop-board/tests/pure/config.test.ts -f run_pattern='validates minimal configuration'
+gh workflow run red-proof.yml -f ref="$sha" -f package=plugins/drift-light/tests/pure/config.test.ts -f run_pattern='^applies defaults and preserves literal argv$'
 ```
 
 Use a pure or kit test file. The job fetches the pinned Orca resources only for kit tests.
