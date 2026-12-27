@@ -2,3 +2,4 @@
 codex/
 .orca/
 node_modules/
+bin/__pycache__/
