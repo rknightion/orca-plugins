@@ -1,13 +1,16 @@
-# orca-plugins - Status plugins for Orca desktop
+# Drift light for Orca desktop
 
 [![CI](https://github.com/rknightion/orca-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/rknightion/orca-plugins/actions/workflows/ci.yml)
 [![Latest tag](https://img.shields.io/github/v/tag/rknightion/orca-plugins?label=tag)](https://github.com/rknightion/orca-plugins/tags)
 [![Orca](https://img.shields.io/badge/Orca-%3E%3D1.4.278-003f40)](https://github.com/stablyai/orca)
 [![MIT licence](https://img.shields.io/github/license/rknightion/orca-plugins)](LICENSE)
 
-**Drift light** is a read-only status-bar and panel plugin for the [Orca](https://github.com/stablyai/orca) desktop app (`>=1.4.278`). It runs configured checks on a schedule, groups results, keeps a 24-run history per check and lets you acknowledge known failures by output fingerprint without hiding them. It uses Orca's `settings:own` and `storage:own` capabilities.
+Drift light is a status bar and sidebar plugin for [Orca](https://github.com/stablyai/orca)
+that runs your read-only checks on a schedule. See which checks found drift or failed to run,
+view recent results and output, or acknowledge a known failure while keeping it visible in the
+panel.
 
-**Loop board has been removed.** Drift light is the only plugin maintained here. See the [release notes](CHANGELOG.md).
+[Install Drift light](#quick-start) · [Configure your checks](plugins/drift-light/README.md#configuration)
 
 ## How it works
 
@@ -37,7 +40,8 @@ Drift light runs check commands without a shell and never runs fix hints.
 
 ## Quick start
 
-Install Drift light from a Git tag using Orca's plugin CLI:
+Install the Drift light folder from a [Git tag](https://github.com/rknightion/orca-plugins/tags)
+using Orca's plugin CLI. The URL includes the folder that contains the plugin manifest.
 
 ```sh
 orca plugin install https://github.com/rknightion/orca-plugins/tree/v0.2.0/plugins/drift-light
@@ -54,6 +58,11 @@ chmod 600 ~/.config/orca-plugins/drift-light.json
 ```
 
 The configuration file must be owned by your account and not writable by group or others. Keep machine-specific values out of this repository. For the full field reference, see the [Drift light documentation](plugins/drift-light/README.md).
+
+## Loop board
+
+Loop board has been removed from the current source tree. If you installed it previously,
+see the [release notes](CHANGELOG.md).
 
 ## Develop
 
