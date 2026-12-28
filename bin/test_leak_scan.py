@@ -307,6 +307,28 @@ class GitModes(LeakScanTestCase):
         self.repo.git("add", "-A")
         self.repo.git("commit", "-q", "-m", "init")
 
+    def test_path_skips_ignored_files_until_force_added(self):
+        self.repo.write(".gitignore", "scratch/\n*.tmp\nnode_modules/\n")
+        self.repo.write("scratch/private.txt", "Zebracorp Holdings\n")
+        self.repo.write("scratch/other.txt", "QRX-1234\n")
+        self.repo.write("notes.tmp", "QRX-1234\n")
+        self.assertClean(self.repo.scan("--path", "."))
+        self.assertHit(self.repo.scan("--path", "scratch"), "private.txt:1: customer#1")
+        self.repo.git("add", "-f", "scratch/private.txt")
+        proc = self.repo.scan("--path", ".")
+        self.assertHit(proc, "scratch/private.txt:1: customer#1")
+        self.assertNotIn("task#1", proc.stdout)
+
+    def test_path_scans_tracked_files_even_in_ignored_dependency_dirs(self):
+        self.repo.write(".gitignore", "node_modules/\n")
+        self.repo.write("node_modules/pkg/index.js", "QRX-1234\n")
+        self.repo.git("add", "-f", "node_modules/pkg/index.js")
+        self.assertHit(self.repo.scan("--path", "."), "node_modules/pkg/index.js:1: task#1")
+
+    def test_path_fails_closed_on_unreadable_index(self):
+        self.repo.write(".git/index", b"broken")
+        self.assertEqual(self.repo.scan("--path", ".").returncode, 2)
+
     def linked_worktree(self):
         worktree = self.tmp / "Zebracorp Holdings"
         self.repo.git("worktree", "add", "-q", "--detach", str(worktree))

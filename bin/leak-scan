@@ -17,6 +17,8 @@ trailing comments: labels may contain #). A malformed line exits 2. An entry tha
 is only counted on stderr and never fails, because the term lists differ between machines and CI.
 No other mode reads the file.
 
+The hooks use only the standard library so hosts without the project Python can still scan.
+
 --history remembers which blobs it found clean, in leak-scan/ under the shared git directory, so the
 next scan with the same scanner, Python and term lists reads only new blobs. The file holds object ids
 and a checksum, nothing else. A blob with any finding, accepted or not, and every binary is scanned each
@@ -445,16 +447,36 @@ def validate_worktree_control(path: Path) -> None:
 def scan_path(scanner: Scanner, target: Path) -> str:
     if not target.is_dir():
         raise ScanError("--path must name a directory")
+    control = target / ".git"
+    if control.is_file():
+        validate_worktree_control(control)
+    elif control.is_symlink():
+        raise ScanError("invalid linked worktree control metadata")
+
+    # A subtree or an export may be published in full, regardless of parent ignore rules.
+    skip_dirs = SKIP_DIRS
+    ignored: set[str] = set()
+    if control.exists() and git_toplevel(target).resolve() == target:
+        # --others keeps tracked files visible, even inside ignored dependency directories.
+        skip_dirs = {".git"}
+        names = git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], target)
+        ignored = {os.fsdecode(name).rstrip("/") for name in names.split(b"\0") if name}
+
     count = 0
     for dirpath, dirnames, filenames in os.walk(target):
-        if ".git" in dirnames and (Path(dirpath) / ".git").is_symlink():
+        directory = Path(dirpath)
+        if ".git" in dirnames and (directory / ".git").is_symlink():
             raise ScanError("invalid linked worktree control metadata")
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs
+                             and (directory / d).relative_to(target).as_posix() not in ignored)
         for name in sorted(filenames):
-            path = Path(dirpath) / name
+            path = directory / name
             rel = path.relative_to(target).as_posix()
             if name == ".git":
-                validate_worktree_control(path)
+                if path != control:
+                    validate_worktree_control(path)
+                continue
+            if rel in ignored:
                 continue
             if path.is_symlink():
                 scanner.scan_name(rel)
@@ -701,7 +723,7 @@ def scan_history(scanner: Scanner, cwd: Path, use_cache: bool, pre_push: bool = 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Refuse forbidden terms (see the module docstring).")
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--path", type=Path, help="scan a directory tree, file names included")
+    mode.add_argument("--path", type=Path, help="scan a directory tree, skipping ignored untracked files at a worktree root")
     mode.add_argument("--staged", action="store_true", help="scan the git index (pre-commit)")
     mode.add_argument("--message", type=Path, help="scan a commit message file (commit-msg)")
     mode.add_argument("--history", action="store_true", help="scan history outside local-only refs (refs/archive/, refs/orca/)")
