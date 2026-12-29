@@ -119,7 +119,7 @@ for (const name of Object.keys(scenarios) as (keyof typeof scenarios)[]) {
       assert.equal(panel.findAll({ type: 'Button', text: 'Unacknowledge' }).length, name === 'acknowledged' ? 1 : 0)
       assert.equal(panel.findAll({ type: 'RelativeTime' }).length, model.checks.filter(check => check.lastRunAt !== null).length)
       for (const check of model.checks) {
-        assert.ok(panel.find({ type: 'Text', text: check.label }))
+        assert.equal(panel.find({ type: 'Heading', text: check.label })?.props.level, 2)
       }
       if (name === 'error') {
         assert.ok(panel.find({ type: 'Text', text: 'Timed out' }))

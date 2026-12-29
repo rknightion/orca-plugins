@@ -77,13 +77,13 @@ export function setup({ signal, subscriptions }: PanelContext) {
   void load()
 }
 
-function checkRow(check: Check, now: number, busy: boolean, actions: Actions) {
+function checkRow(check: Check, now: number, busy: boolean, actions: Actions, headingLevel: 2 | 3) {
   const result = results[check.result]
   return (
     <Card key={check.id}>
       <Stack gap="sm">
         <Row gap="sm" align="center" wrap>
-          <Text weight="semibold">{check.label}</Text>
+          <Heading level={headingLevel}>{check.label}</Heading>
           <Badge tone={result.tone}>{result.text}</Badge>
           {check.acknowledged && <Badge tone="neutral">Acknowledged</Badge>}
           {check.running && <Badge tone="accent">Running</Badge>}
@@ -106,12 +106,15 @@ function checkRow(check: Check, now: number, busy: boolean, actions: Actions) {
           {check.truncated && <Text size="xs" muted>Output truncated</Text>}
         </Row>
         {check.history && check.history.length > 0 && (
-          <Row gap="xs" wrap>
-            <Text size="xs" muted>History:</Text>
-            {check.history.map(({ result }, i) => (
-              <Text key={i} size="xs" tone={dots[result].tone}>{dots[result].glyph}</Text>
-            ))}
-          </Row>
+          <Stack gap="xs">
+            <Row gap="xs" wrap>
+              <Text size="xs" muted>History:</Text>
+              {check.history.map(({ result }, i) => (
+                <Text key={i} size="xs" tone={dots[result].tone}>{dots[result].glyph}</Text>
+              ))}
+            </Row>
+            <Text size="xs" muted>Oldest first: {check.history.map(({ result }) => results[result].text).join(', ')}</Text>
+          </Stack>
         )}
         {check.fix !== undefined && (check.result === 'drift' || check.result === 'error') && (
           <Stack gap="xs">
@@ -134,6 +137,7 @@ export default function Panel() {
   const error = read(message)
   const busy = read(pending)
   const controls = read(actions)
+  const groups = groupChecks(state?.checks ?? [])
   return (
     <Stack gap="md">
       <Row align="center" gap="sm" wrap>
@@ -169,12 +173,15 @@ export default function Panel() {
           {state.checks.some(check => check.history?.length) && (
             <Text size="xs" muted>History, oldest first: ● OK · ◉ Drift · ○ Error</Text>
           )}
-          {[...groupChecks(state.checks)].map(([group, checks]) => (
-            <Stack key={group === undefined ? 'ungrouped' : `group:${group}`} gap="md">
-              {group && <Heading level={2}>{group}</Heading>}
-              {checks.map(check => checkRow(check, state.now, busy, controls))}
-            </Stack>
-          ))}
+          {[...groups].map(([group, checks]) => {
+            const section = group ?? (groups.size > 1 ? 'Ungrouped' : undefined)
+            return (
+              <Stack key={group === undefined ? 'ungrouped' : `group:${group}`} gap="md">
+                {section !== undefined && <Heading level={2}>{section}</Heading>}
+                {checks.map(check => checkRow(check, state.now, busy, controls, section === undefined ? 2 : 3))}
+              </Stack>
+            )
+          })}
         </Stack>
       ))}
     </Stack>
