@@ -42,3 +42,17 @@ test('groups rows and shows literal fix text for errors and acknowledged drift o
     await panel.unmount()
   }
 })
+
+test('describes history in completion order on its own check card', async () => {
+  const start: DriftModel = { ...samples.acknowledged, checks: [
+    row('beta', 'drift'), { ...row('alpha', 'error'), history: [] }, row('gamma', 'ok'),
+  ] }
+  const panel = await mount(panelModule, { host: mockHost({ requests: { 'drift.state': start } }) })
+  try {
+    assert.ok(panel.find({ type: 'Card', text: /Check beta.*Oldest first: OK, Drift, Error/ }),
+      'Check beta should describe its saved outcomes in completion order')
+    assert.equal(panel.findAll({ type: 'Text', text: /^Oldest first:/ }).length, 1)
+  } finally {
+    await panel.unmount()
+  }
+})
