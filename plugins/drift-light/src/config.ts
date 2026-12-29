@@ -130,7 +130,9 @@ export function validateConfig(raw: unknown): Config | { error: string } {
         driftExitCodes: exitCodes(driftExitCodes, `${path}.driftExitCodes`),
       };
       if (driftIfOutputContains !== undefined) {
-        if (typeof driftIfOutputContains !== 'string') invalid(`${path}.driftIfOutputContains`, 'expected a string');
+        if (typeof driftIfOutputContains !== 'string' || driftIfOutputContains.length === 0) {
+          invalid(`${path}.driftIfOutputContains`, 'expected a non-empty string');
+        }
         check.driftIfOutputContains = driftIfOutputContains;
       }
       if (group !== undefined) {
