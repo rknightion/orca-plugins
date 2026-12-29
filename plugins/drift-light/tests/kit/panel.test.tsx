@@ -36,7 +36,10 @@ nodeTest('recovers from invalid config when the panel retries', { timeout: 3000 
     await panel.press(retry)
     assert.equal(panel.find(configError), null)
     assert.ok(panel.find({ type: 'EmptyState', label: 'No checks configured' }))
-    assert.equal((await worker.request('drift.state', {})).configError, null)
+    assert.equal(panel.find({ type: 'Badge', text: 'no checks' })?.props.tone, 'neutral')
+    const state = await worker.request('drift.state', {})
+    assert.equal(state.configError, null)
+    assert.deepEqual(worker.host.callsOf('statusBar.update').at(-1), { id: 'drift', ...state.status })
     assert.deepEqual(panel.warnings, [])
     assert.deepEqual(panel.errors, [])
   } finally {

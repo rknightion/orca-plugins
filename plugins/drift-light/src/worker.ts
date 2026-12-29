@@ -66,7 +66,7 @@ export function deactivate() {
 export default async function activate(orca: OrcaWorkerApi) {
   let config: Config | null = null;
   let configError: string | null = null;
-  let path: string | undefined;
+  let lastConfigPath: string | undefined;
   let mtimeMs: number | undefined;
   let stopped = false;
   let reloading: Promise<void> | undefined;
@@ -143,20 +143,18 @@ export default async function activate(orca: OrcaWorkerApi) {
     try {
       setting = await orca.settings.get('configPath');
     } catch {
-      if (!stopped) refuse(`${path ?? defaultConfigPath}: cannot read configPath setting`);
+      if (!stopped) refuse(`${lastConfigPath ?? defaultConfigPath}: cannot read configPath setting`);
       return;
     }
     if (stopped) return;
     const next = typeof setting === 'string' ? setting : defaultConfigPath;
-    if (config && next === path && configMtime(next) === mtimeMs) return;
-    const pathChanged = path !== undefined && next !== path;
-    if (pathChanged) retainHistory(new Set());
-    path = next;
+    if (config && next === lastConfigPath && configMtime(next) === mtimeMs) return;
     const loaded = loadConfig(next, validateConfig);
     if (!loaded.ok) {
       refuse(`${loaded.path || '(empty configPath)'}: ${loaded.error}`);
       return;
     }
+    const pathChanged = lastConfigPath !== undefined && next !== lastConfigPath;
     if (acknowledgements.size) {
       const before = acknowledgements.size;
       const previous = new Map(config?.checks.map(check => [check.id, check]));
@@ -167,7 +165,8 @@ export default async function activate(orca: OrcaWorkerApi) {
       }
       if (before !== acknowledgements.size) void saveAcknowledgements();
     }
-    retainHistory(new Set(loaded.config.checks.map(check => check.id)));
+    retainHistory(pathChanged ? new Set() : new Set(loaded.config.checks.map(check => check.id)));
+    lastConfigPath = next;
     config = loaded.config;
     mtimeMs = loaded.mtimeMs;
     configError = null;

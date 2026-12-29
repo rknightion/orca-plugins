@@ -31,6 +31,17 @@ test('rejects unknown keys, duplicate ids, empty argv and malformed fields with 
   }
 });
 
+test('rejects an empty stdout substring but preserves literal whitespace', () => {
+  const withSubstring = (driftIfOutputContains: string) =>
+    validateConfig({ ...sample, checks: [{ ...sample.checks[0], driftIfOutputContains }] });
+  assert.deepEqual(withSubstring(''), {
+    error: '$.checks[0].driftIfOutputContains: expected a non-empty string',
+  }, 'empty stdout substring must be rejected');
+  const valid = withSubstring(' \n');
+  assert.ok(!('error' in valid));
+  assert.equal(valid.checks[0]?.driftIfOutputContains, ' \n');
+});
+
 for (const [field, lower, upper] of [['concurrency', 1, 4], ['everyMinutes', 5, 1440], ['timeoutSeconds', 5, 3600]] as const) {
   test(`${field} accepts both bounds and refuses values outside`, () => {
     const config = (value: number) => field === 'concurrency' ? { ...sample, [field]: value } :

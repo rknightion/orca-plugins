@@ -6,6 +6,7 @@ export function deriveStatus(checks: CheckState[], configError: string | null, n
   const time = [clock.getHours(), clock.getMinutes()].map(part => String(part).padStart(2, '0')).join(':');
   const updated = `updated ${time}`;
   if (configError !== null) return { text: 'config error', tone: 'danger', tooltip: `${configError}\n${updated}` };
+  if (checks.length === 0) return { text: 'no checks', tone: 'neutral', tooltip: `No checks configured\n${updated}` };
 
   let drift = 0;
   let errors = 0;

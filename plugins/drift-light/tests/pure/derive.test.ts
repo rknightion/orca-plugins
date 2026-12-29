@@ -5,6 +5,15 @@ import type { CheckState } from '../../src/protocol.ts';
 
 const now = new Date(2020, 0, 1, 14, 2).getTime();
 
+test('reports no checks as neutral unless the config has an error', () => {
+  assert.deepEqual(deriveStatus([], 'missing file', now), {
+    text: 'config error', tone: 'danger', tooltip: 'missing file\nupdated 14:02',
+  });
+  assert.deepEqual(deriveStatus([], null, now), {
+    text: 'no checks', tone: 'neutral', tooltip: 'No checks configured\nupdated 14:02',
+  }, 'an empty valid configuration must show a neutral status');
+});
+
 test('only acknowledged drift and errors count as OK', () => {
   const drift = {
     id: 'files', label: 'Files', result: 'drift', running: true, lastRunAt: now,
