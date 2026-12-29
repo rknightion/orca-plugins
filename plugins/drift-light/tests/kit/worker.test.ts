@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -318,6 +318,53 @@ test('missing config clears checks and stops timers until an owned file reappear
   f.configure([checkAt(f.checks, 0)]);
   await f.tick(60_000);
   assert.equal((await f.settled()).status.text, 'drift ok');
+});
+
+test('keeps saved history through an invalid path but not a different valid path', { timeout: 3000 }, async t => {
+  const f = await fixture(t);
+  await f.tick(30_000);
+  const original = checkAt((await f.settled()).checks, 1);
+  assert.ok(original.history?.length);
+  assert.equal(checkAt((await f.acknowledge(original)).checks, 1).acknowledged, true);
+  const saved = f.host.data().storage[historyKey];
+
+  const badPath = `${f.path}.missing`;
+  f.host.respond('settings.get', { settings: { configPath: badPath } });
+  await f.tick(30_000);
+  const invalid = await f.state();
+  assert.ok(invalid.configError?.includes(badPath));
+  assert.deepEqual(f.host.data().storage[ackKey], []);
+  assert.deepEqual(f.host.data().storage[historyKey], saved, 'an invalid path must not erase saved history');
+
+  f.host.respond('settings.get', { settings: { configPath: f.path } });
+  await f.mounted.request('drift.reload', {});
+  const recovered = checkAt((await f.settled()).checks, 1);
+  assert.deepEqual(recovered.history?.slice(0, -1), original.history);
+  assert.equal(recovered.acknowledged, undefined);
+
+  const otherPath = `${f.path}.other`;
+  copyFileSync(f.path, otherPath);
+  f.host.respond('settings.get', { settings: { configPath: otherPath } });
+  await f.tick(60_000);
+  const switched = await f.state();
+  assert.equal(switched.configError, null);
+  assert.equal(checkAt(switched.checks, 1).id, original.id);
+  assert.equal(checkAt(switched.checks, 1).history, undefined);
+  assert.deepEqual(f.host.data().storage[historyKey], []);
+});
+
+test('restores saved history after starting with an invalid path', { timeout: 3000 }, async t => {
+  const rows = [{ result: 'ok', at: 0 }];
+  const f = await fixture(t, { storage: { [historyKey]: [{ id: 'pins', rows }] } });
+  const badPath = `${f.path}.missing`;
+  f.host.respond('settings.get', { settings: { configPath: badPath } });
+  await f.restart();
+  assert.ok((await f.state()).configError?.includes(badPath));
+
+  f.host.respond('settings.get', { settings: { configPath: f.path } });
+  await f.mounted.request('drift.reload', {});
+  const recovered = checkAt((await f.settled()).checks, 1);
+  assert.deepEqual(recovered.history?.slice(0, -1), rows, 'an invalid startup path must not become the history baseline');
 });
 
 test('advancing the scheduler clock does not time out real commands', { timeout: 3000 }, async t => {
