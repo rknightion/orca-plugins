@@ -106,12 +106,15 @@ function checkRow(check: Check, now: number, busy: boolean, actions: Actions) {
           {check.truncated && <Text size="xs" muted>Output truncated</Text>}
         </Row>
         {check.history && check.history.length > 0 && (
-          <Row gap="xs" wrap>
-            <Text size="xs" muted>History:</Text>
-            {check.history.map(({ result }, i) => (
-              <Text key={i} size="xs" tone={dots[result].tone}>{dots[result].glyph}</Text>
-            ))}
-          </Row>
+          <Stack gap="xs">
+            <Row gap="xs" wrap>
+              <Text size="xs" muted>History:</Text>
+              {check.history.map(({ result }, i) => (
+                <Text key={i} size="xs" tone={dots[result].tone}>{dots[result].glyph}</Text>
+              ))}
+            </Row>
+            <Text size="xs" muted>Oldest first: {check.history.map(({ result }) => results[result].text).join(', ')}</Text>
+          </Stack>
         )}
         {check.fix !== undefined && (check.result === 'drift' || check.result === 'error') && (
           <Stack gap="xs">
