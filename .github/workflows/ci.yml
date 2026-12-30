@@ -207,26 +207,40 @@ jobs:
           LEAK_SCAN_PUBLIC_ONLY: '1'
         run: just leak
 
+  # Pull requests run enforcing Zizmor with annotations inside pr-metadata; keep this
+  # push caller on main so Code Scanning continues receiving Zizmor SARIF uploads.
   zizmor:
     name: zizmor
+    if: github.event_name == 'push'
     permissions:
       security-events: write
       contents: read
       actions: read
     uses: rknightion/.github/.github/workflows/zizmor.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
 
-  dependency-review:
-    name: dependency-review
+  # Consolidated pull request checks: actionlint, enforcing Zizmor with annotations, and
+  # read-only dependency review on one runner. Privacy scanning stays in the leak job.
+  pr-metadata:
+    name: pr-metadata
     if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
-      pull-requests: write
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
+      issues: read
+      pull-requests: read
+    uses: rknightion/.github/.github/workflows/pr-metadata.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
+    with:
+      runs-on: ubuntu-26.04
+      skip-docs-only-lint: true
+      skip-actionlint-without-workflow-changes: true
+      check-privacy: false
+      check-actionlint: true
+      check-zizmor: true
+      check-dependency-review: true
 
   ci-success:
     name: ci-success
     if: ${{ always() }}
-    needs: [test, lint, test-kit, typecheck, leak, zizmor, dependency-review]
+    needs: [test, lint, test-kit, typecheck, leak, zizmor, pr-metadata]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
@@ -243,8 +257,13 @@ jobs:
             | select(
                 .value.result != "success"
                 and (
-                  .key != "dependency-review"
+                  .key != "pr-metadata"
                   or ($event != "push" and $event != "workflow_dispatch")
+                  or .value.result != "skipped"
+                )
+                and (
+                  .key != "zizmor"
+                  or ($event != "pull_request" and $event != "workflow_dispatch")
                   or .value.result != "skipped"
                 )
               )
